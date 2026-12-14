@@ -1,0 +1,22 @@
+{
+    "name": "Explorator.Bootstrap",
+    "rootNamespace": "Explorator.Bootstrap",
+    "references": [
+        "Explorator.Core",
+        "Explorator.Config",
+        "Explorator.Locomotion",
+        "Explorator.Acoustics",
+        "Explorator.Injury",
+        "Explorator.AISocial",
+        "Explorator.SituationalUI"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

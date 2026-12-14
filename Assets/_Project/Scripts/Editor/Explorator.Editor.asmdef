@@ -1,0 +1,21 @@
+{
+    "name": "Explorator.Editor",
+    "rootNamespace": "Explorator.Editor",
+    "references": [
+        "Explorator.Core",
+        "Explorator.Config",
+        "Explorator.Bootstrap",
+        "Explorator.MechanicGym"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

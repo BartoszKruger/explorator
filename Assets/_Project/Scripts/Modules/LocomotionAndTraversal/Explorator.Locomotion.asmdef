@@ -1,0 +1,17 @@
+{
+    "name": "Explorator.Locomotion",
+    "rootNamespace": "Explorator.Modules.LocomotionAndTraversal",
+    "references": [
+        "Explorator.Core",
+        "Explorator.Config"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -1,0 +1,17 @@
+{
+    "name": "Explorator.AISocial",
+    "rootNamespace": "Explorator.Modules.AISocialNetwork",
+    "references": [
+        "Explorator.Core",
+        "Explorator.Config"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -1,0 +1,32 @@
+{
+    "name": "Explorator.Tests.EditMode",
+    "rootNamespace": "Explorator.Tests.EditMode",
+    "references": [
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner",
+        "Explorator.Core",
+        "Explorator.Config",
+        "Explorator.Locomotion",
+        "Explorator.Acoustics",
+        "Explorator.Injury",
+        "Explorator.AISocial",
+        "Explorator.SituationalUI",
+        "Explorator.Bootstrap",
+        "Explorator.MechanicGym"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
