@@ -469,6 +469,24 @@ namespace Explorator.MechanicGym
                 _anchorByLabel[t.Label] = descriptor;
             }
 
+            // 4b. Precompute O(1) Topological Ledge Corner Adjacency Graph & [sMin, sMax] Safe Inset Bounds once at scene load
+            var locoCfg = Context.ConfigProvider.Current.LocomotionAndTraversal;
+            float standoff = locoCfg.WallStandoffOffset > 0.1f
+                ? locoCfg.WallStandoffOffset
+                : locoCfg.CapsuleRadius + locoCfg.CapsuleSkinWidth + locoCfg.LedgeWallStandoffBuffer;
+            float safeEndInset = Mathf.Max(
+                locoCfg.LedgeEndSafeInset > 0.1f ? locoCfg.LedgeEndSafeInset : 0.55f,
+                locoCfg.CapsuleRadius + (locoCfg.HandSpanHalfWidth > 0.05f ? locoCfg.HandSpanHalfWidth : 0.20f));
+            Context.LocomotionModule.EnvironmentRegistry.RebuildLedgeGraph(
+                locoCfg.CornerConnectionRadius > 0.15f ? locoCfg.CornerConnectionRadius : 0.85f,
+                locoCfg.HorizontalLedgeVerticalTolerance > 0.05f ? locoCfg.HorizontalLedgeVerticalTolerance : 0.95f,
+                standoff,
+                locoCfg.LedgeHangVerticalOffset,
+                safeEndInset,
+                locoCfg.CapsuleRadius,
+                locoCfg.CapsuleHeight,
+                _customTraversalProbeBackend);
+
             // 5. Spawn Player 1 (and Player 2 in Co-op)
             Player1 = new TacticalPlayerRig(Context, PlayerSlotId.Player1, true, Blueprint.Player1HubSpawn, _customTraversalProbeBackend);
             if (mode == GameSessionMode.TwoPlayerCoop)

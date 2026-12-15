@@ -63,7 +63,8 @@ namespace Explorator.Bootstrap
                 EntityId,
                 _context.ConfigProvider,
                 _context.LocomotionModule.EnvironmentRegistry,
-                HandleNoiseEmission);
+                HandleNoiseEmission,
+                probeBackend);
 
             HsmController = new TacticalCharacterHsmController(
                 EntityId,
@@ -304,6 +305,7 @@ namespace Explorator.Bootstrap
 
         private void HandleNoiseEmission(CharacterNoiseEmission emission)
         {
+            HsmController?.RecordExternalAcousticEmission(emission.Profile, emission.BaseNoiseRadius);
             _context.AcousticModule.EmitAcousticImpulse(new AcousticEmissionRequest(
                 emission.SourceEntityId,
                 CurrentRoomId,

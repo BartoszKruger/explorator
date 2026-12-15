@@ -292,6 +292,7 @@ namespace Explorator.MechanicGym
             bp.BuildStation6_NeutralizationAftermath();
             bp.BuildStation7_LivingAICommunication();
             bp.BuildStation8_SituationalAwarenessMinimap();
+            bp.BuildInterStationConnectingWalkways();
             return bp;
         }
 
@@ -300,8 +301,8 @@ namespace Explorator.MechanicGym
             const GymStationId st = GymStationId.CentralHubAndCoreLoop;
             StationSpawnPoints[st] = Player1HubSpawn;
 
-            // Ground slab
-            AddBlock(st, "Hub_Floor", new Vector3(0f, -0.5f, 14f), new Vector3(36f, 1f, 44f), GreyboxVisualCategory.Floor, false);
+            // Ground slab (extended cleanly eastward to host the 5-Stage Tactical Traversal Test Gauntlet in plain sight of spawn)
+            AddBlock(st, "Hub_Floor", new Vector3(6f, -0.5f, 14f), new Vector3(48f, 1f, 44f), GreyboxVisualCategory.Floor, false);
             Signage.Add(new GymSignageSpec(st, new Vector3(0f, 4.5f, -6f), "CENTRAL HUB & CORE GAMEPLAY LOOP ARENA (GDO SEC 1 & 6)"));
 
             // Section 7 Reserved Pedestal (strictly inactive & empty)
@@ -323,7 +324,7 @@ namespace Explorator.MechanicGym
             CoverNodes.Add(new GymCoverNodeSpec(st, 1001, new Vector3(-3f, 0f, 14.3f), Vector3.back, CoverAttachmentState.LowCover, true, true, true));
             CoverNodes.Add(new GymCoverNodeSpec(st, 1002, new Vector3(3f, 0f, 17.3f), Vector3.back, CoverAttachmentState.HighCover, true, true, false));
 
-            AddBlock(st, "CoreLoop_OverheadPipe", new Vector3(0f, 3.1f, 17f), new Vector3(0.3f, 0.3f, 8f), GreyboxVisualCategory.Pipe, false);
+            AddBlock(st, "CoreLoop_OverheadPipe", new Vector3(0f, 3.1f, 17f), new Vector3(0.3f, 0.3f, 8f), GreyboxVisualCategory.Pipe, false, isTriggerColliderOnly: true);
             TraversalAnchors.Add(new GymTraversalSpec(
                 st, "CoreLoop_OverheadPipeAnchor", TraversalMode.HorizontalPipeHang,
                 new Vector3(0f, 3.0f, 17f), new Vector3(0f, 3.0f, 13f), new Vector3(0f, 3.0f, 21f),
@@ -345,6 +346,90 @@ namespace Explorator.MechanicGym
             AddBlock(st, "CoreLoop_ExtractionPad", new Vector3(0f, 0.05f, 31f), new Vector3(5f, 0.1f, 4f), GreyboxVisualCategory.TriggerZone, false, true);
             TriggerSpecs.Add(new GymTriggerSpec(st, GymTriggerActionType.CoreLoopExtraction, new Vector3(0f, 0f, 31f), 2.5f, "PHASE 4: EXTRACTION ZONE"));
             Signage.Add(new GymSignageSpec(st, new Vector3(0f, 3.0f, 31f), "PHASE 4: EXTRACTION / REPOSITIONING"));
+
+            // =========================================================================================
+            // TACTICAL TRAVERSAL TEST GAUNTLET (STAGES 1-5) — VISIBLE IMMEDIATELY BESIDE HUB SPAWN
+            // Placed at x = [13..25], z = [3..21] in plain sight of Player 1 spawn (-2, 0, -2)
+            // =========================================================================================
+            Signage.Add(new GymSignageSpec(st, new Vector3(16.5f, 6.8f, 1.5f), "TACTICAL TRAVERSAL TEST GAUNTLET (STAGES 1 - 5)"));
+
+            // STAGE 1 — Wall-Mounted Vertical Pipe to Adjacent Upper Architectural Ledge (2.0m solid walkable top deck!)
+            AddBlock(st, "Gauntlet_S1_Wall", new Vector3(16.5f, 2.5f, 5.0f), new Vector3(6.8f, 5.0f, 2.0f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "Gauntlet_S1_PipeMesh", new Vector3(14.0f, 2.55f, 3.85f), new Vector3(0.26f, 4.3f, 0.26f), GreyboxVisualCategory.Pipe, false, isTriggerColliderOnly: true);
+            AddBlock(st, "Gauntlet_S1_UpperLedgeMesh", new Vector3(17.3f, 3.0f, 3.9f), new Vector3(3.4f, 0.2f, 0.26f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "Gauntlet_S1_VerticalPipe", TraversalMode.PipeClimb,
+                new Vector3(14.0f, 1.8f, 3.85f), new Vector3(14.0f, 0.5f, 3.85f), new Vector3(14.0f, 4.6f, 3.85f),
+                Vector3.back, new Vector3(14.0f, 5.05f, 5.0f), 4.6f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "Gauntlet_S1_UpperLedge", TraversalMode.LedgeHang,
+                new Vector3(17.3f, 3.0f, 3.9f), new Vector3(15.6f, 3.0f, 3.9f), new Vector3(19.0f, 3.0f, 3.9f),
+                Vector3.back, new Vector3(17.3f, 5.05f, 5.0f), 3.0f, false));
+            Signage.Add(new GymSignageSpec(st, new Vector3(16.5f, 5.7f, 3.8f), "STAGE 1: VERTICAL PIPE -> LEDGE (HOLD SPACE + W, THEN D + SPACE)"));
+
+            // STAGE 2 — 4-Sided Square Ledge Block (Unobstructed 360-Degree Corner-to-Corner Wrap)
+            AddBlock(st, "Gauntlet_S2_SquareBlock", new Vector3(16.0f, 2.2f, 11.5f), new Vector3(4.0f, 4.4f, 4.0f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "Gauntlet_S2_Ledge_SouthMesh", new Vector3(16.0f, 2.0f, 9.45f), new Vector3(4.0f, 0.2f, 0.24f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "Gauntlet_S2_Ledge_EastMesh", new Vector3(18.05f, 2.0f, 11.5f), new Vector3(0.24f, 0.2f, 4.0f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "Gauntlet_S2_Ledge_NorthMesh", new Vector3(16.0f, 2.0f, 13.55f), new Vector3(4.0f, 0.2f, 0.24f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "Gauntlet_S2_Ledge_WestMesh", new Vector3(13.95f, 2.0f, 11.5f), new Vector3(0.24f, 0.2f, 4.0f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "Gauntlet_S2_Ledge_South", TraversalMode.LedgeHang,
+                new Vector3(16.0f, 2.0f, 9.45f), new Vector3(14.0f, 2.0f, 9.45f), new Vector3(18.0f, 2.0f, 9.45f),
+                Vector3.back, new Vector3(16.0f, 4.5f, 11.5f), 2.0f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "Gauntlet_S2_Ledge_East", TraversalMode.LedgeHang,
+                new Vector3(18.05f, 2.0f, 11.5f), new Vector3(18.05f, 2.0f, 9.5f), new Vector3(18.05f, 2.0f, 13.5f),
+                Vector3.right, new Vector3(16.0f, 4.5f, 11.5f), 2.0f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "Gauntlet_S2_Ledge_North", TraversalMode.LedgeHang,
+                new Vector3(16.0f, 2.0f, 13.55f), new Vector3(18.0f, 2.0f, 13.55f), new Vector3(14.0f, 2.0f, 13.55f),
+                Vector3.forward, new Vector3(16.0f, 4.5f, 11.5f), 2.0f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "Gauntlet_S2_Ledge_West", TraversalMode.LedgeHang,
+                new Vector3(13.95f, 2.0f, 11.5f), new Vector3(13.95f, 2.0f, 13.5f), new Vector3(13.95f, 2.0f, 9.5f),
+                Vector3.left, new Vector3(16.0f, 4.5f, 11.5f), 2.0f, false));
+            Signage.Add(new GymSignageSpec(st, new Vector3(16.0f, 5.2f, 9.4f), "STAGE 2: 4-SIDED SQUARE LEDGE BLOCK (HOLD A/D TO WRAP ALL 4 SIDES)"));
+
+            // STAGES 3 & 4 — Horizontal Left/Right Ledge Jumps + Upward Overhead Ledge Jump (2.0m solid walkable top deck!)
+            AddBlock(st, "Gauntlet_S34_Wall", new Vector3(18.5f, 3.0f, 21.0f), new Vector3(11.6f, 6.0f, 2.0f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "Gauntlet_S3_LedgeLeftMesh", new Vector3(15.25f, 2.0f, 19.9f), new Vector3(3.5f, 0.2f, 0.26f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "Gauntlet_S3_LedgeRightMesh", new Vector3(21.0f, 2.0f, 19.9f), new Vector3(4.0f, 0.2f, 0.26f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "Gauntlet_S4_LedgeUpperMesh", new Vector3(21.0f, 3.6f, 19.9f), new Vector3(4.0f, 0.2f, 0.26f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "Gauntlet_S3_LedgeLeft", TraversalMode.LedgeHang,
+                new Vector3(15.25f, 2.0f, 19.9f), new Vector3(13.5f, 2.0f, 19.9f), new Vector3(17.0f, 2.0f, 19.9f),
+                Vector3.back, new Vector3(15.25f, 6.05f, 21.0f), 2.0f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "Gauntlet_S3_LedgeRight", TraversalMode.LedgeHang,
+                new Vector3(21.0f, 2.0f, 19.9f), new Vector3(19.0f, 2.0f, 19.9f), new Vector3(23.0f, 2.0f, 19.9f),
+                Vector3.back, new Vector3(21.0f, 6.05f, 21.0f), 2.0f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "Gauntlet_S4_LedgeUpper", TraversalMode.LedgeHang,
+                new Vector3(21.0f, 3.6f, 19.9f), new Vector3(19.0f, 3.6f, 19.9f), new Vector3(23.0f, 3.6f, 19.9f),
+                Vector3.back, new Vector3(21.0f, 6.05f, 21.0f), 3.6f, false));
+            Signage.Add(new GymSignageSpec(st, new Vector3(16.0f, 6.6f, 19.8f), "STAGE 3: HORIZONTAL LEDGE JUMPS (D+SPACE RIGHT / A+SPACE LEFT)"));
+            Signage.Add(new GymSignageSpec(st, new Vector3(21.0f, 5.2f, 19.8f), "STAGE 4: UPWARD OVERHEAD LEDGE (SPACE TO JUMP UP)"));
+
+            // STAGE 5 — Opposing Wall Behind Stage 4 with Walkable Top Shelf (y = 4.5m) & 3 Vertically Stacked Ledges
+            // Tests: S+Space Backward Jump -> Top-Out Shelf -> Hold Ctrl Top-Edge Mount -> Tap Ctrl 1-Tier Drops -> Hold Ctrl Bypass to Ground!
+            AddBlock(st, "Gauntlet_S5_BackWallShelf", new Vector3(21.0f, 2.25f, 16.5f), new Vector3(5.0f, 4.5f, 2.0f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "Gauntlet_S5_BackLedgeMesh", new Vector3(21.0f, 3.6f, 17.55f), new Vector3(4.0f, 0.2f, 0.26f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "Gauntlet_S5_MidLedgeMesh", new Vector3(21.0f, 2.45f, 17.55f), new Vector3(4.0f, 0.2f, 0.26f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "Gauntlet_S5_LowLedgeMesh", new Vector3(21.0f, 1.35f, 17.55f), new Vector3(4.0f, 0.2f, 0.26f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "Gauntlet_S5_BackLedge", TraversalMode.LedgeHang,
+                new Vector3(21.0f, 3.6f, 17.55f), new Vector3(23.0f, 3.6f, 17.55f), new Vector3(19.0f, 3.6f, 17.55f),
+                Vector3.forward, new Vector3(21.0f, 4.55f, 16.5f), 3.6f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "Gauntlet_S5_MidLedge", TraversalMode.LedgeHang,
+                new Vector3(21.0f, 2.45f, 17.55f), new Vector3(23.0f, 2.45f, 17.55f), new Vector3(19.0f, 2.45f, 17.55f),
+                Vector3.forward, new Vector3(21.0f, 4.55f, 16.5f), 2.45f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "Gauntlet_S5_LowLedge", TraversalMode.LedgeHang,
+                new Vector3(21.0f, 1.35f, 17.55f), new Vector3(23.0f, 1.35f, 17.55f), new Vector3(19.0f, 1.35f, 17.55f),
+                Vector3.forward, new Vector3(21.0f, 4.55f, 16.5f), 1.35f, false));
+            Signage.Add(new GymSignageSpec(st, new Vector3(21.0f, 5.4f, 17.4f), "STAGE 5: BACK JUMP (S+SPACE) -> SHELF -> CTRL MOUNT / TAP 1-TIER / HOLD BYPASS"));
         }
 
         private void BuildStation1_LocomotionAndAcoustics()
@@ -379,61 +464,111 @@ namespace Explorator.MechanicGym
             Vector3 o = new Vector3(95f, 0f, 0f);
             StationSpawnPoints[st] = o + new Vector3(0f, 0f, -12f);
 
-            AddBlock(st, "S2_Floor", o + new Vector3(0f, -0.5f, 0f), new Vector3(36f, 1f, 34f), GreyboxVisualCategory.Floor, false);
-            Signage.Add(new GymSignageSpec(st, o + new Vector3(0f, 5.2f, -14f), "STATION 2: VERTICAL TRAVERSAL & TACTICAL PARKOUR (GDO SEC 2.1 & 6)"));
+            AddBlock(st, "S2_Floor", o + new Vector3(0f, -0.5f, 12f), new Vector3(52f, 1f, 64f), GreyboxVisualCategory.Floor, false);
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(0f, 5.4f, -15f), "STATION 2: VERTICAL TRAVERSAL & TACTICAL PARKOUR (GDO SEC 2.1 & 6)"));
             TriggerSpecs.Add(new GymTriggerSpec(st, GymTriggerActionType.ResetStation, o + new Vector3(-14f, 0f, -12f), 1.6f, "RESET STATION 2"));
 
             var s2Room = new RoomId(201);
             AcousticRooms.Add(new AcousticRoomDescriptor(s2Room, AcousticEnvironmentType.OpenSpace, o));
 
-            // High Wall / Shipping Container for Mantle
+            // Low Obstacle Vault test block (Tap Space -> immediate vault)
+            AddBlock(st, "S2_LowVaultObstacle", o + new Vector3(-10f, 0.5f, -7.5f), new Vector3(3.6f, 1.0f, 0.8f), GreyboxVisualCategory.CoverLow, true);
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(-10f, 2.0f, -7.5f), "LOW OBSTACLE VAULT (TAP SPACE)"));
+
+            // High Wall / Shipping Container for Hold-Space LedgeHang -> Space Top-Out
             AddBlock(st, "S2_ShippingContainer", o + new Vector3(-10f, 1.2f, 0f), new Vector3(4f, 2.4f, 7f), GreyboxVisualCategory.Wall, true);
             TraversalAnchors.Add(new GymTraversalSpec(
                 st, "S2_ContainerMantle", TraversalMode.WallScale,
                 o + new Vector3(-10f, 2.3f, -3.5f), o + new Vector3(-12f, 2.3f, -3.5f), o + new Vector3(-8f, 2.3f, -3.5f),
                 Vector3.back, o + new Vector3(-10f, 2.5f, -2.5f), 2.4f, false));
-            Signage.Add(new GymSignageSpec(st, o + new Vector3(-10f, 3.6f, -3.5f), "WALL / CONTAINER MANTLE"));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(-10f, 3.6f, -3.5f), "HIGH WALL / CONTAINER (HOLD SPACE HANG -> SPACE TOP-OUT)"));
+
+            // Long Multi-Story Vertical Climb Pipe (W climbs up, S climbs down, Space/Ctrl drops)
+            AddBlock(st, "S2_TallPipeTower", o + new Vector3(-18f, 5.0f, 4f), new Vector3(4.0f, 10.0f, 4.0f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "S2_LongVerticalPipeMesh", o + new Vector3(-18f, 5.0f, 1.85f), new Vector3(0.26f, 9.6f, 0.26f), GreyboxVisualCategory.Pipe, false, isTriggerColliderOnly: true);
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_LongVerticalClimbPipe", TraversalMode.PipeClimb,
+                o + new Vector3(-18f, 1.6f, 1.80f), o + new Vector3(-18f, 0.6f, 1.80f), o + new Vector3(-18f, 9.7f, 1.80f),
+                Vector3.back, o + new Vector3(-18f, 10.1f, 3.2f), 9.7f, false));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(-18f, 11.2f, 1.8f), "LONG VERTICAL CLIMB PIPE (HOLD SPACE / W-S / SPACE-CTRL DROP)"));
 
             // Vertical Facade Pipe leading to Elevated Walkway
             AddBlock(st, "S2_FacadeWall", o + new Vector3(-2f, 2.5f, 6f), new Vector3(6f, 5f, 1f), GreyboxVisualCategory.Wall, true);
-            AddBlock(st, "S2_VerticalPipe", o + new Vector3(-2f, 2.5f, 5.3f), new Vector3(0.25f, 4.6f, 0.25f), GreyboxVisualCategory.Pipe, false);
+            AddBlock(st, "S2_VerticalPipe", o + new Vector3(-2f, 2.5f, 5.3f), new Vector3(0.25f, 4.6f, 0.25f), GreyboxVisualCategory.Pipe, false, isTriggerColliderOnly: true);
             AddBlock(st, "S2_ElevatedWalkway", o + new Vector3(-2f, 4.8f, 8.5f), new Vector3(8f, 0.4f, 4f), GreyboxVisualCategory.Platform, true);
             TraversalAnchors.Add(new GymTraversalSpec(
                 st, "S2_VerticalFacadePipe", TraversalMode.PipeClimb,
-                o + new Vector3(-2f, 1.0f, 5.2f), o + new Vector3(-2f, 0.5f, 5.2f), o + new Vector3(-2f, 4.8f, 5.2f),
+                o + new Vector3(-2f, 1.8f, 5.2f), o + new Vector3(-2f, 0.5f, 5.2f), o + new Vector3(-2f, 4.8f, 5.2f),
                 Vector3.back, o + new Vector3(-2f, 5.1f, 7.0f), 4.8f, false));
-            Signage.Add(new GymSignageSpec(st, o + new Vector3(-2f, 5.8f, 5.2f), "VERTICAL FACADE PIPE"));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(-2f, 5.8f, 5.2f), "VERTICAL FACADE PIPE (W/S CLIMB)"));
 
-            // Horizontal Ceiling Pipe suspended directly over an active AI patrol route
-            AddBlock(st, "S2_OverheadCeilingPipe", o + new Vector3(6f, 3.0f, 2f), new Vector3(0.25f, 0.25f, 10f), GreyboxVisualCategory.Pipe, false);
+            // Extended Overhead Horizontal Pipe Course suspended beneath ceiling walkway over active AI patrol route
+            AddBlock(st, "S2_OverheadPipeCeilingBeam", o + new Vector3(6f, 3.75f, 2f), new Vector3(2.4f, 0.35f, 12.8f), GreyboxVisualCategory.Platform, true);
+            AddBlock(st, "S2_OverheadPipePillarS", o + new Vector3(7.4f, 1.85f, -4.2f), new Vector3(0.6f, 3.7f, 0.6f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "S2_OverheadPipePillarN", o + new Vector3(7.4f, 1.85f, 8.2f), new Vector3(0.6f, 3.7f, 0.6f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "S2_OverheadCeilingPipe", o + new Vector3(6f, 3.0f, 2f), new Vector3(0.25f, 0.25f, 12.0f), GreyboxVisualCategory.Pipe, false, isTriggerColliderOnly: true);
             TraversalAnchors.Add(new GymTraversalSpec(
                 st, "S2_CeilingPipeHang", TraversalMode.HorizontalPipeHang,
-                o + new Vector3(6f, 2.9f, -2.5f), o + new Vector3(6f, 2.9f, -3f), o + new Vector3(6f, 2.9f, 7f),
-                Vector3.down, o + new Vector3(6f, 3.5f, 7f), 2.9f, false));
+                o + new Vector3(6f, 2.95f, 2.0f), o + new Vector3(6f, 2.95f, -3.8f), o + new Vector3(6f, 2.95f, 7.8f),
+                Vector3.down, o + new Vector3(6f, 3.95f, 7.8f), 2.95f, false));
             AgentSpecs.Add(new GymAgentSpec(
-                st, "S2_UnderPipePatrol", o + new Vector3(6f, 0f, -2f), Vector3.forward, s2Room,
-                hasPatrolLoop: true, patrolWaypointB: o + new Vector3(6f, 0f, 6f), patrolSpeed: 1.5f));
-            Signage.Add(new GymSignageSpec(st, o + new Vector3(6f, 4.2f, -3f), "HORIZONTAL CEILING PIPE OVER PATROL"));
+                st, "S2_UnderPipePatrol", o + new Vector3(6f, 0f, -2.5f), Vector3.forward, s2Room,
+                hasPatrolLoop: true, patrolWaypointB: o + new Vector3(6f, 0f, 6.5f), patrolSpeed: 1.5f));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(6f, 4.6f, -3.5f), "OVERHEAD HORIZONTAL PIPE CRAWL (W/S ARM-LEG WRAP / SPACE-CTRL DROP)"));
 
-            // Architectural Ledges: Shimmy (slow silent vs fast clatter), Horizontal Jump, Vertical Jump
-            AddBlock(st, "S2_LedgeWall", o + new Vector3(14f, 2.5f, 2f), new Vector3(0.8f, 5f, 12f), GreyboxVisualCategory.Wall, true);
-            AddBlock(st, "S2_LedgeA", o + new Vector3(13.4f, 1.5f, -2f), new Vector3(0.4f, 0.2f, 4f), GreyboxVisualCategory.Ledge, false);
-            AddBlock(st, "S2_LedgeB_Horiz", o + new Vector3(13.4f, 1.5f, 4f), new Vector3(0.4f, 0.2f, 4f), GreyboxVisualCategory.Ledge, false);
-            AddBlock(st, "S2_LedgeC_Vert", o + new Vector3(13.4f, 3.0f, 4f), new Vector3(0.4f, 0.2f, 4f), GreyboxVisualCategory.Ledge, false);
+            // Multi-Ledge Course 1: Horizontal Ledge-Gap Wall (2.0m solid full-thickness walkable top deck!)
+            AddBlock(st, "S2_LedgeWall", o + new Vector3(14.6f, 2.5f, 2f), new Vector3(2.0f, 5f, 12f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "S2_LedgeA", o + new Vector3(13.4f, 1.5f, -2f), new Vector3(0.4f, 0.2f, 4f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "S2_LedgeB_Horiz", o + new Vector3(13.4f, 1.5f, 4f), new Vector3(0.4f, 0.2f, 4f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "S2_LedgeC_Vert", o + new Vector3(13.4f, 3.0f, 4f), new Vector3(0.4f, 0.2f, 4f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
             TraversalAnchors.Add(new GymTraversalSpec(
                 st, "S2_LedgeShimmyA", TraversalMode.LedgeHang,
                 o + new Vector3(13.2f, 1.5f, -2f), o + new Vector3(13.2f, 1.5f, -4f), o + new Vector3(13.2f, 1.5f, 0f),
-                Vector3.left, o + new Vector3(14f, 5.1f, -2f), 1.5f, false));
+                Vector3.left, o + new Vector3(14.6f, 5.05f, -2f), 1.5f, false));
             TraversalAnchors.Add(new GymTraversalSpec(
                 st, "S2_LedgeHorizJumpB", TraversalMode.LedgeHang,
                 o + new Vector3(13.2f, 1.5f, 4f), o + new Vector3(13.2f, 1.5f, 2f), o + new Vector3(13.2f, 1.5f, 6f),
-                Vector3.left, o + new Vector3(14f, 5.1f, 4f), 1.5f, false));
+                Vector3.left, o + new Vector3(14.6f, 5.05f, 4f), 1.5f, false));
             TraversalAnchors.Add(new GymTraversalSpec(
                 st, "S2_LedgeVertJumpC", TraversalMode.LedgeHang,
                 o + new Vector3(13.2f, 3.0f, 4f), o + new Vector3(13.2f, 3.0f, 2f), o + new Vector3(13.2f, 3.0f, 6f),
-                Vector3.left, o + new Vector3(14f, 5.1f, 4f), 3.0f, false));
+                Vector3.left, o + new Vector3(14.6f, 5.05f, 4f), 3.0f, false));
             AgentSpecs.Add(new GymAgentSpec(st, "S2_LedgeAcousticGuard", o + new Vector3(10.5f, 0f, 1f), Vector3.right, s2Room));
-            Signage.Add(new GymSignageSpec(st, o + new Vector3(13.2f, 4.6f, 1f), "LEDGES: SILENT/FAST SHIMMY + H/V JUMP"));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(13.2f, 5.6f, 1f), "HORIZONTAL LEDGE-GAP WALL (A/D SHIMMY + A/D+SPACE JUMP)"));
+
+            // Multi-Ledge Course 2: Vertical Multi-Tier Ledge Wall (2.4m solid full-thickness walkable roof!)
+            AddBlock(st, "S2_MultiTierWall", o + new Vector3(16f, 3.1f, 17.5f), new Vector3(6.4f, 6.2f, 2.4f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "S2_TierLedge1Mesh", o + new Vector3(16f, 1.8f, 16.15f), new Vector3(5.6f, 0.2f, 0.35f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "S2_TierLedge2Mesh", o + new Vector3(16f, 3.5f, 16.15f), new Vector3(5.6f, 0.2f, 0.35f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "S2_TierLedge3Mesh", o + new Vector3(16f, 5.2f, 16.15f), new Vector3(5.6f, 0.2f, 0.35f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_TierLedge1", TraversalMode.LedgeHang,
+                o + new Vector3(16f, 1.8f, 16.1f), o + new Vector3(13.4f, 1.8f, 16.1f), o + new Vector3(18.6f, 1.8f, 16.1f),
+                Vector3.back, o + new Vector3(16f, 6.25f, 17.5f), 1.8f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_TierLedge2", TraversalMode.LedgeHang,
+                o + new Vector3(16f, 3.5f, 16.1f), o + new Vector3(13.4f, 3.5f, 16.1f), o + new Vector3(18.6f, 3.5f, 16.1f),
+                Vector3.back, o + new Vector3(16f, 6.25f, 17.5f), 3.5f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_TierLedge3", TraversalMode.LedgeHang,
+                o + new Vector3(16f, 5.2f, 16.1f), o + new Vector3(13.4f, 5.2f, 16.1f), o + new Vector3(18.6f, 5.2f, 16.1f),
+                Vector3.back, o + new Vector3(16f, 6.25f, 17.5f), 5.2f, false));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(16f, 7.0f, 16.1f), "VERTICAL MULTI-TIER LEDGE WALL (3 TIERS -> TOP-OUT / CTRL DROP)"));
+
+            // Multi-Ledge Course 3: Parallel Alley Ledge Corridor (1.8m solid walls preserving exact 2.6m inner alley gap!)
+            AddBlock(st, "S2_AlleyWallFront", o + new Vector3(4f, 2.2f, 15.1f), new Vector3(6.0f, 4.4f, 1.8f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "S2_AlleyWallBack", o + new Vector3(4f, 2.2f, 19.5f), new Vector3(6.0f, 4.4f, 1.8f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "S2_AlleyLedgeAMesh", o + new Vector3(4f, 2.0f, 16.15f), new Vector3(5.2f, 0.2f, 0.35f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "S2_AlleyLedgeBMesh", o + new Vector3(4f, 2.0f, 18.45f), new Vector3(5.2f, 0.2f, 0.35f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_AlleyLedgeA", TraversalMode.LedgeHang,
+                o + new Vector3(4f, 2.0f, 16.15f), o + new Vector3(1.5f, 2.0f, 16.15f), o + new Vector3(6.5f, 2.0f, 16.15f),
+                Vector3.forward, o + new Vector3(4f, 4.45f, 15.1f), 2.0f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_AlleyLedgeB", TraversalMode.LedgeHang,
+                o + new Vector3(4f, 2.0f, 18.45f), o + new Vector3(1.5f, 2.0f, 18.45f), o + new Vector3(6.5f, 2.0f, 18.45f),
+                Vector3.back, o + new Vector3(4f, 4.45f, 19.5f), 2.0f, false));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(4f, 5.2f, 17.3f), "PARALLEL ALLEY LEDGE CORRIDOR (S + SPACE BACKWARD JUMP)"));
 
             // Cooperative Boost Wall/Ledge (unreachable by single player: y = 3.3m, RequiresCoopBoost = true)
             AddBlock(st, "S2_CoopBoostWall", o + new Vector3(-10f, 1.8f, 10f), new Vector3(4f, 3.6f, 2f), GreyboxVisualCategory.CoopBoostAnchor, true);
@@ -443,6 +578,82 @@ namespace Explorator.MechanicGym
                 Vector3.back, o + new Vector3(-10f, 3.7f, 10f), 3.3f, requiresCoopBoost: true));
             TriggerSpecs.Add(new GymTriggerSpec(st, GymTriggerActionType.CoopBoostLaunch, o + new Vector3(-10f, 0f, 7.8f), 2.0f, "2P CO-OP BOOST WALL"));
             Signage.Add(new GymSignageSpec(st, o + new Vector3(-10f, 4.4f, 8.9f), "2P CO-OP BOOST LEDGE (OUT OF SOLO REACH)"));
+
+            // STRUCTURE A — Outer (Convex) Corner Ledge Pillar (unobstructed 90-degree front/right/left corner wrap)
+            AddBlock(st, "S2_OuterCornerPillar", o + new Vector3(-16f, 2.2f, 27f), new Vector3(4.0f, 4.4f, 4.0f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "S2_OuterCorner_FrontLedgeMesh", o + new Vector3(-16f, 2.0f, 24.9f), new Vector3(4.0f, 0.2f, 0.25f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "S2_OuterCorner_RightLedgeMesh", o + new Vector3(-13.9f, 2.0f, 27f), new Vector3(0.25f, 0.2f, 4.0f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "S2_OuterCorner_LeftLedgeMesh", o + new Vector3(-18.1f, 2.0f, 27f), new Vector3(0.25f, 0.2f, 4.0f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_OuterCorner_FrontLedge", TraversalMode.LedgeHang,
+                o + new Vector3(-16f, 2.0f, 24.9f), o + new Vector3(-18.0f, 2.0f, 24.9f), o + new Vector3(-14.0f, 2.0f, 24.9f),
+                Vector3.back, o + new Vector3(-16f, 4.5f, 27f), 2.0f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_OuterCorner_RightLedge", TraversalMode.LedgeHang,
+                o + new Vector3(-13.9f, 2.0f, 27f), o + new Vector3(-13.9f, 2.0f, 25.0f), o + new Vector3(-13.9f, 2.0f, 29.0f),
+                Vector3.right, o + new Vector3(-16f, 4.5f, 27f), 2.0f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_OuterCorner_LeftLedge", TraversalMode.LedgeHang,
+                o + new Vector3(-18.1f, 2.0f, 27f), o + new Vector3(-18.1f, 2.0f, 25.0f), o + new Vector3(-18.1f, 2.0f, 29.0f),
+                Vector3.left, o + new Vector3(-16f, 4.5f, 27f), 2.0f, false));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(-16f, 5.2f, 24.9f), "STRUCTURE A: OUTER (CONVEX) CORNER PILLAR (A/D WRAP)"));
+
+            // STRUCTURE B — Inner (Concave) Corner Ledge Wall (1.8m solid walls preserving exact inner faces at z=29.0 & x=-2.8!)
+            AddBlock(st, "S2_InnerCornerWallBack", o + new Vector3(-5.0f, 2.2f, 29.9f), new Vector3(4.4f, 4.4f, 1.8f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "S2_InnerCornerWallRight", o + new Vector3(-1.9f, 2.2f, 27.5f), new Vector3(1.8f, 4.4f, 6.6f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "S2_InnerCorner_BackLedgeMesh", o + new Vector3(-5.0f, 2.0f, 28.9f), new Vector3(4.2f, 0.2f, 0.25f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "S2_InnerCorner_RightLedgeMesh", o + new Vector3(-2.9f, 2.0f, 26.8f), new Vector3(0.25f, 0.2f, 4.4f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_InnerCorner_BackLedge", TraversalMode.LedgeHang,
+                o + new Vector3(-5.0f, 2.0f, 28.9f), o + new Vector3(-7.0f, 2.0f, 28.9f), o + new Vector3(-2.9f, 2.0f, 28.9f),
+                Vector3.back, o + new Vector3(-5.0f, 4.45f, 29.9f), 2.0f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_InnerCorner_RightWallLedge", TraversalMode.LedgeHang,
+                o + new Vector3(-2.9f, 2.0f, 26.8f), o + new Vector3(-2.9f, 2.0f, 24.6f), o + new Vector3(-2.9f, 2.0f, 28.9f),
+                Vector3.left, o + new Vector3(-1.9f, 4.45f, 27.5f), 2.0f, false));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(-5.0f, 5.2f, 28.9f), "STRUCTURE B: INNER (CONCAVE) CORNER WALL (A/D INNER WRAP)"));
+
+            // STRUCTURE C — Obstructed Corner Ledge Test (solid perpendicular partition blocks wrap without clipping)
+            AddBlock(st, "S2_ObstructedCornerPillar", o + new Vector3(6.0f, 2.2f, 27.0f), new Vector3(4.0f, 4.4f, 4.0f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "S2_ObstructedCorner_PartitionWall", o + new Vector3(8.2f, 2.2f, 23.6f), new Vector3(0.6f, 4.4f, 3.0f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "S2_ObstructedCorner_FrontLedgeMesh", o + new Vector3(6.0f, 2.0f, 24.9f), new Vector3(4.0f, 0.2f, 0.25f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "S2_ObstructedCorner_RightLedgeMesh", o + new Vector3(8.1f, 2.0f, 27.0f), new Vector3(0.25f, 0.2f, 4.0f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_ObstructedCorner_FrontLedge", TraversalMode.LedgeHang,
+                o + new Vector3(6.0f, 2.0f, 24.9f), o + new Vector3(4.0f, 2.0f, 24.9f), o + new Vector3(8.0f, 2.0f, 24.9f),
+                Vector3.back, o + new Vector3(6.0f, 4.45f, 27.0f), 2.0f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_ObstructedCorner_RightLedge", TraversalMode.LedgeHang,
+                o + new Vector3(8.1f, 2.0f, 27.0f), o + new Vector3(8.1f, 2.0f, 25.0f), o + new Vector3(8.1f, 2.0f, 29.0f),
+                Vector3.right, o + new Vector3(6.0f, 4.45f, 27.0f), 2.0f, false));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(6.0f, 5.2f, 24.9f), "STRUCTURE C: OBSTRUCTED CORNER (SOLID WALL BLOCKS WRAP)"));
+
+            // STRUCTURE D — Left & Right Horizontal Ledge-Jump Wall (single continuous 24m x 2.2m solid flush top deck!)
+            AddBlock(st, "S2_HorizJumpWall", o + new Vector3(2.5f, 2.5f, 39.1f), new Vector3(24.0f, 5.0f, 2.2f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "S2_HorizJump_Ledge1Mesh", o + new Vector3(-6.25f, 2.0f, 37.9f), new Vector3(3.5f, 0.2f, 0.28f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "S2_HorizJump_Ledge2Mesh", o + new Vector3(-1.55f, 2.0f, 37.9f), new Vector3(3.5f, 0.2f, 0.28f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "S2_HorizJump_Ledge3Mesh", o + new Vector3(4.15f, 2.0f, 37.9f), new Vector3(3.5f, 0.2f, 0.28f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            AddBlock(st, "S2_HorizJump_Ledge4Mesh", o + new Vector3(10.75f, 2.0f, 37.9f), new Vector3(3.5f, 0.2f, 0.28f), GreyboxVisualCategory.Ledge, false, isTriggerColliderOnly: true);
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_HorizJump_Ledge1", TraversalMode.LedgeHang,
+                o + new Vector3(-6.25f, 2.0f, 37.9f), o + new Vector3(-8.0f, 2.0f, 37.9f), o + new Vector3(-4.5f, 2.0f, 37.9f),
+                Vector3.back, o + new Vector3(-6.25f, 5.05f, 39.1f), 2.0f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_HorizJump_Ledge2", TraversalMode.LedgeHang,
+                o + new Vector3(-1.55f, 2.0f, 37.9f), o + new Vector3(-3.3f, 2.0f, 37.9f), o + new Vector3(0.2f, 2.0f, 37.9f),
+                Vector3.back, o + new Vector3(-1.55f, 5.05f, 39.1f), 2.0f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_HorizJump_Ledge3", TraversalMode.LedgeHang,
+                o + new Vector3(4.15f, 2.0f, 37.9f), o + new Vector3(2.4f, 2.0f, 37.9f), o + new Vector3(5.9f, 2.0f, 37.9f),
+                Vector3.back, o + new Vector3(4.15f, 5.05f, 39.1f), 2.0f, false));
+            TraversalAnchors.Add(new GymTraversalSpec(
+                st, "S2_HorizJump_Ledge4", TraversalMode.LedgeHang,
+                o + new Vector3(10.75f, 2.0f, 37.9f), o + new Vector3(9.0f, 2.0f, 37.9f), o + new Vector3(12.5f, 2.0f, 37.9f),
+                Vector3.back, o + new Vector3(10.75f, 5.05f, 39.1f), 2.0f, false));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(2.5f, 5.8f, 37.9f), "STRUCTURE D: LEFT/RIGHT HORIZONTAL LEDGE-JUMP WALL (A/D+SPACE | 1.2m / 2.2m / 3.1m)"));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(-3.9f, 3.2f, 37.9f), "1.2m SHORT GAP"));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(1.3f, 3.2f, 37.9f), "2.2m MED GAP"));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(7.45f, 3.2f, 37.9f), "3.1m MAX GAP"));
         }
 
         private void BuildStation3_CoverAndPeeking()
@@ -505,7 +716,7 @@ namespace Explorator.MechanicGym
 
             // Test Climb Wall & Pipe right beside injury pads to verify hard locks vs slower/noisier climb
             AddBlock(st, "S4_TestClimbWall", o + new Vector3(12f, 1.8f, 2f), new Vector3(0.8f, 3.6f, 5f), GreyboxVisualCategory.Wall, true);
-            AddBlock(st, "S4_TestClimbPipe", o + new Vector3(11.4f, 1.8f, 2f), new Vector3(0.25f, 3.4f, 0.25f), GreyboxVisualCategory.Pipe, false);
+            AddBlock(st, "S4_TestClimbPipe", o + new Vector3(11.4f, 1.8f, 2f), new Vector3(0.25f, 3.4f, 0.25f), GreyboxVisualCategory.Pipe, false, isTriggerColliderOnly: true);
             TraversalAnchors.Add(new GymTraversalSpec(
                 st, "S4_InjuryTestPipe", TraversalMode.PipeClimb,
                 o + new Vector3(11.2f, 1.0f, 2f), o + new Vector3(11.2f, 0.5f, 2f), o + new Vector3(11.2f, 3.4f, 2f),
@@ -662,6 +873,70 @@ namespace Explorator.MechanicGym
                 st, "S8_Reinforcement2", o + new Vector3(4f, 0f, 12f), Vector3.back, s8Room,
                 hasPatrolLoop: true, patrolWaypointB: o + new Vector3(4f, 0f, 4f), patrolSpeed: 1.8f,
                 isReinforcementReserve: true));
+        }
+
+        /// <summary>
+        /// Builds wide, solid, flush (y = 0.00m top surface) connecting bridges and walkways linking
+        /// the Central Hub, Tactical Traversal Gauntlet, and Stations 1 through 8 with zero terrain gaps,
+        /// while leaving all intentional parkour gap jumps inside Station 2 and the Gauntlet untouched.
+        /// </summary>
+        private void BuildInterStationConnectingWalkways()
+        {
+            const GymStationId hub = GymStationId.CentralHubAndCoreLoop;
+
+            // 1. Central Hub <-> Station 1 (wide flush bridge directly east of spawn)
+            AddBlock(hub, "Bridge_Hub_To_S1", new Vector3(31.5f, -0.5f, 0f), new Vector3(5.0f, 1f, 16.0f), GreyboxVisualCategory.Floor, false);
+            Signage.Add(new GymSignageSpec(hub, new Vector3(31.5f, 2.6f, 0f), "<- CENTRAL HUB | STATION 1: LOCOMOTION & ACOUSTICS ->"));
+
+            // 2. Central Hub / Tactical Traversal Gauntlet <-> Station 2 (direct north walkway)
+            AddBlock(hub, "Bridge_Gauntlet_To_S2", new Vector3(49.5f, -0.5f, 24.0f), new Vector3(41.0f, 1f, 8.0f), GreyboxVisualCategory.Floor, false);
+            Signage.Add(new GymSignageSpec(hub, new Vector3(49.5f, 2.6f, 24.0f), "<- TRAVERSAL GAUNTLET | STATION 2: PARKOUR ->"));
+
+            // 3. Station 1 <-> Station 2
+            AddBlock(hub, "Bridge_S1_To_S2", new Vector3(63.0f, -0.5f, -6.0f), new Vector3(14.0f, 1f, 10.0f), GreyboxVisualCategory.Floor, false);
+            Signage.Add(new GymSignageSpec(hub, new Vector3(63.0f, 2.6f, -6.0f), "<- STATION 1 | STATION 2: VERTICAL TRAVERSAL ->"));
+
+            // 4. Station 2 <-> Station 3
+            AddBlock(hub, "Bridge_S2_To_S3", new Vector3(125.0f, -0.5f, -6.0f), new Vector3(10.0f, 1f, 10.0f), GreyboxVisualCategory.Floor, false);
+            Signage.Add(new GymSignageSpec(hub, new Vector3(125.0f, 2.6f, -6.0f), "<- STATION 2 | STATION 3: COVER & PEEKING ->"));
+
+            // 5. Station 1 <-> Station 4
+            AddBlock(hub, "Bridge_S1_To_S4", new Vector3(45.0f, -0.5f, -28.0f), new Vector3(10.0f, 1f, 24.0f), GreyboxVisualCategory.Floor, false);
+            Signage.Add(new GymSignageSpec(hub, new Vector3(45.0f, 2.6f, -28.0f), "STATION 1 <-> STATION 4: INJURY & FIRST AID"));
+
+            // 6. Station 2 <-> Station 5
+            AddBlock(hub, "Bridge_S2_To_S5", new Vector3(95.0f, -0.5f, -28.5f), new Vector3(10.0f, 1f, 19.0f), GreyboxVisualCategory.Floor, false);
+            Signage.Add(new GymSignageSpec(hub, new Vector3(95.0f, 2.6f, -28.5f), "STATION 2 <-> STATION 5: ACOUSTIC OCCLUSION"));
+
+            // 7. Station 3 <-> Station 6
+            AddBlock(hub, "Bridge_S3_To_S6", new Vector3(145.0f, -0.5f, -28.0f), new Vector3(10.0f, 1f, 28.0f), GreyboxVisualCategory.Floor, false);
+            Signage.Add(new GymSignageSpec(hub, new Vector3(145.0f, 2.6f, -28.0f), "STATION 3 <-> STATION 6: NEUTRALIZATION"));
+
+            // 8. Station 4 <-> Station 5
+            AddBlock(hub, "Bridge_S4_To_S5", new Vector3(68.0f, -0.5f, -55.0f), new Vector3(14.0f, 1f, 10.0f), GreyboxVisualCategory.Floor, false);
+            Signage.Add(new GymSignageSpec(hub, new Vector3(68.0f, 2.6f, -55.0f), "<- STATION 4 | STATION 5 ->"));
+
+            // 9. Station 5 <-> Station 6
+            AddBlock(hub, "Bridge_S5_To_S6", new Vector3(123.5f, -0.5f, -55.0f), new Vector3(17.0f, 1f, 10.0f), GreyboxVisualCategory.Floor, false);
+            Signage.Add(new GymSignageSpec(hub, new Vector3(123.5f, 2.6f, -55.0f), "<- STATION 5 | STATION 6 ->"));
+
+            // 10. Station 4 <-> Station 7
+            AddBlock(hub, "Bridge_S4_To_S7", new Vector3(45.0f, -0.5f, -82.0f), new Vector3(10.0f, 1f, 24.0f), GreyboxVisualCategory.Floor, false);
+            Signage.Add(new GymSignageSpec(hub, new Vector3(45.0f, 2.6f, -82.0f), "STATION 4 <-> STATION 7: AI NETWORK"));
+
+            // 11. Station 5 <-> Station 8
+            AddBlock(hub, "Bridge_S5_To_S8", new Vector3(95.0f, -0.5f, -83.0f), new Vector3(10.0f, 1f, 22.0f), GreyboxVisualCategory.Floor, false);
+            Signage.Add(new GymSignageSpec(hub, new Vector3(95.0f, 2.6f, -83.0f), "STATION 5 <-> STATION 8: MINIMAP & TAGGING"));
+
+            // 12. Station 7 <-> Station 8
+            AddBlock(hub, "Bridge_S7_To_S8", new Vector3(72.5f, -0.5f, -110.0f), new Vector3(13.0f, 1f, 10.0f), GreyboxVisualCategory.Floor, false);
+            Signage.Add(new GymSignageSpec(hub, new Vector3(72.5f, 2.6f, -110.0f), "<- STATION 7 | STATION 8 ->"));
+
+            // 13. Direct West Spine Return Walkway: Central Hub <-> Station 4 <-> Station 7 (-> Station 8)
+            AddBlock(hub, "Bridge_WestSpine_Main", new Vector3(6.0f, -0.5f, -59.0f), new Vector3(8.0f, 1f, 104.0f), GreyboxVisualCategory.Floor, false);
+            AddBlock(hub, "Bridge_WestSpine_To_S4", new Vector3(19.0f, -0.5f, -55.0f), new Vector3(20.0f, 1f, 8.0f), GreyboxVisualCategory.Floor, false);
+            AddBlock(hub, "Bridge_WestSpine_To_S7", new Vector3(16.5f, -0.5f, -106.0f), new Vector3(15.0f, 1f, 8.0f), GreyboxVisualCategory.Floor, false);
+            Signage.Add(new GymSignageSpec(hub, new Vector3(6.0f, 2.6f, -10.0f), "SOUTH WALKWAY -> STATIONS 4, 7 & 8"));
         }
 
         private void AddBlock(

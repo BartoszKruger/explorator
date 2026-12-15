@@ -17,6 +17,7 @@ namespace Explorator.Config
     {
         public string SchemaVersion = "1.0.0";
         public LocomotionAndTraversalConfig LocomotionAndTraversal = new LocomotionAndTraversalConfig();
+        public OtsCameraAndReticleConfig OtsCameraAndReticle = new OtsCameraAndReticleConfig();
         public AcousticPropagationConfig AcousticPropagation = new AcousticPropagationConfig();
         public LocationalInjuryConfig LocationalInjury = new LocationalInjuryConfig();
         public AISocialNetworkConfig AISocialNetwork = new AISocialNetworkConfig();
@@ -86,13 +87,27 @@ namespace Explorator.Config
         public float StealthMaxSpeed;
         public float StanceTransitionDurationSeconds;
 
-        // Grounded weighty inertia & fall injury threshold
+        // Responsive Battlefield-grade ground locomotion, direction reversal, jump arc & mid-air control
         public float AccelerationRate;
         public float DecelerationRate;
+        public float DirectionChangeBoost;
         public float TurnSpeedDegreesPerSecond;
         public float Gravity;
+        public float GravityScale;
         public float ObstacleJumpVelocity;
+        public float AirControlAcceleration;
+        public float AirDrag;
+        public float AirMaxHorizontalSpeedMultiplier;
         public float MinFallHeightForLegInjuryMeters;
+
+        // Swept capsule collision geometry & depenetration
+        public float CapsuleRadius;
+        public float CapsuleHeight;
+        public float CapsuleCrouchHeight;
+        public float CapsuleSkinWidth;
+        public int MaxCollisionSlideIterations;
+        public float MaxStepOffsetMeters;
+        public float MaxSlopeAngleDegrees;
 
         // Cover, adjacent cover-to-cover transitions, and leaning
         public float CoverAttachMaxDistance;
@@ -104,7 +119,54 @@ namespace Explorator.Config
         public float LeanVerticalOffset;
         public float LeanTransitionDurationSeconds;
 
-        // Vertical traversal, horizontal pipes, ledge jumps, and 2-player co-op boost
+        // Vertical traversal, high-wall ledge hang, directional ledge jumps, pipe mount/dismount, and 2P co-op boost
+        public float SpaceClimbHoldThresholdSec;
+        public float LowObstacleMaxVaultHeight;
+        public float LowObstacleVaultDurationSeconds;
+        public float HighWallLedgeMinHeight;
+        public float MaxHighWallClimbHeight;
+        public float MinHighWallClimbHeight;
+        public float HighWallForwardProbeDistance;
+        public float HighWallLandingForwardInset;
+        public float HighWallVerticalPhaseRatio;
+        public float LedgeHangVerticalOffset;
+        public float HandSpanHalfWidth;
+        public float LedgeEndSafeInset;
+        public float HandIKVisualMargin;
+        public float TopOutLateralEdgeInset;
+        public float WallStandoffOffset;
+        public float CornerConnectionRadius;
+        public float PipeToLedgeJumpRange;
+        public float LedgeWallStandoffBuffer;
+        public float LedgeCornerEndpointMargin;
+        public float LedgeCornerWrapReach;
+        public float LedgeCornerTransitionDurationSec;
+        public float LedgeShimmySlowSpeed;
+        public float LedgeShimmyRapidSpeed;
+        public float BackwardLedgeJumpRange;
+        public float HorizontalLedgeJumpRange;
+        public float HorizontalLedgeJumpMinGap;
+        public float HorizontalLedgeJumpMaxRange;
+        public float HorizontalLedgeVerticalTolerance;
+        public float VerticalLedgeJumpRange;
+        public float LedgeJumpCatchRadius;
+        public float ControlDropHoldThresholdSec;
+        public float MaxLedgeDropCatchDistance;
+        public float TopEdgeMountForwardReach;
+        public float LedgeDropCatchNoiseMultiplier;
+        public float LedgeTopEdgeMountDurationSec;
+        public float LedgeDropToLowerDurationSec;
+        public float VerticalPipeGrabRadius;
+        public float VerticalPipeTopHandReachOffset;
+        public float VerticalPipeBottomFootOffset;
+        public float PipeToWallTopOutHorizontalReach;
+        public float PipeToWallTopOutMinDeltaY;
+        public float PipeToWallTopOutMaxDeltaY;
+        public float OverheadPipeGrabReach;
+        public float OverheadPipeHangVerticalOffset;
+        public float PipeDismountSeparation;
+        public float PipeDismountDownwardOffset;
+        public float PipeRegrabCooldownSec;
         public float WallScaleSpeed;
         public float WallMantleDurationSeconds;
         public float LedgeShimmySpeed;
@@ -125,6 +187,46 @@ namespace Explorator.Config
         public float BaseRecoilMultiplier;
         public float BaseReloadSpeedMultiplier;
         public float BaseAccuracySpreadMultiplier;
+    }
+
+    [Serializable]
+    public sealed class OtsCameraAndReticleConfig
+    {
+        // Mouse look sensitivity & pitch clamp
+        public float MouseSensitivityX;
+        public float MouseSensitivityY;
+        public bool InvertMouseY;
+        public float CameraMinPitchDegrees;
+        public float CameraMaxPitchDegrees;
+
+        // Over-the-Shoulder (OTS) positioning
+        public float OtsCameraOffsetX;
+        public float OtsCameraDistance;
+        public float OtsCameraHeight;
+        public float OtsCrouchHeightOffset;
+        public float OtsLeanCameraOffsetMultiplier;
+
+        // Spring-arm wall-collision avoidance & near-clip safety
+        public float OtsCameraCollisionRadius;
+        public float OtsCameraCollisionPadding;
+        public float OtsCameraMinDistance;
+        public float OtsCameraNearFadeDistance;
+        public float OtsCameraPullInSpeed;
+        public float OtsCameraReturnSpeed;
+
+        // Center-screen aim raycast & systemic reticle HUD
+        public float MaxAimRayDistanceMeters;
+        public float ManualTagReticleConeDegrees;
+        public float ReticleSpreadIdlePixels;
+        public float ReticleSpreadCrouchPixels;
+        public float ReticleSpreadWalkPixels;
+        public float ReticleSpreadSprintPixels;
+        public float ReticleSpreadAirbornePixels;
+        public float ReticleSpreadLerpSpeed;
+        public float ReticleTickLengthPixels;
+        public float ReticleTickThicknessPixels;
+        public float UpperLimbReticleSwayAmplitudePixels;
+        public float UpperLimbReticleSwayFrequencyHz;
     }
 
     [Serializable]
@@ -337,6 +439,12 @@ namespace Explorator.Config
         public int ImpactTracePoolMax;
         public int MinimapMarkerPoolInitial;
         public int MinimapMarkerPoolMax;
+
+        // Animation Distance LOD throttling for distant AI humanoid rigs
+        public float AnimationLodHighMaxDistance;
+        public float AnimationLodMediumMaxDistance;
+        public float AnimationLodMediumIntervalSeconds;
+        public float AnimationLodLowIntervalSeconds;
 
         // Hot-reload polling cadence
         public float ConfigFilePollIntervalSeconds;

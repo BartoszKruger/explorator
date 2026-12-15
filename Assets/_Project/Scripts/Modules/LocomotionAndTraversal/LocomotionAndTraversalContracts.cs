@@ -26,6 +26,14 @@ namespace Explorator.Modules.LocomotionAndTraversal
         public readonly bool CoopBoostInteractPressed;
         public readonly bool FirstAidTogglePressed;
         public readonly LeanDirection RequestedLean;
+        public readonly float AimYawDegrees;
+        public readonly float AimPitchDegrees;
+        public readonly bool OrientTowardAim;
+        public readonly bool SpaceHeld;
+        public readonly bool SpaceReleased;
+        public readonly bool ControlPressed;
+        public readonly bool ControlHeld;
+        public readonly bool ControlReleased;
 
         public LocomotionInputSnapshot(
             Vector2 moveAxis,
@@ -40,7 +48,15 @@ namespace Explorator.Modules.LocomotionAndTraversal
             bool coverTransitionPressed = false,
             bool dropFromTraversalPressed = false,
             bool coopBoostInteractPressed = false,
-            bool firstAidTogglePressed = false)
+            bool firstAidTogglePressed = false,
+            float aimYawDegrees = 0f,
+            float aimPitchDegrees = 0f,
+            bool orientTowardAim = false,
+            bool spaceHeld = false,
+            bool spaceReleased = false,
+            bool controlPressed = false,
+            bool controlHeld = false,
+            bool controlReleased = false)
         {
             MoveAxis = moveAxis;
             CameraForwardPlanar = cameraForwardPlanar;
@@ -55,6 +71,14 @@ namespace Explorator.Modules.LocomotionAndTraversal
             CoopBoostInteractPressed = coopBoostInteractPressed;
             FirstAidTogglePressed = firstAidTogglePressed;
             RequestedLean = requestedLean;
+            AimYawDegrees = aimYawDegrees;
+            AimPitchDegrees = aimPitchDegrees;
+            OrientTowardAim = orientTowardAim;
+            SpaceHeld = spaceHeld;
+            SpaceReleased = spaceReleased;
+            ControlPressed = controlPressed;
+            ControlHeld = controlHeld;
+            ControlReleased = controlReleased;
         }
     }
 
@@ -188,14 +212,139 @@ namespace Explorator.Modules.LocomotionAndTraversal
     }
 
     /// <summary>
-    /// Physics shape-cast abstraction (capsule/ray) allowing non-allocating Unity Physics probes at runtime
-    /// and deterministic headless verification in EditMode tests.
+    /// Output of a deterministic multi-step swept capsule collide-and-slide resolution pass.
+    /// </summary>
+    public readonly struct SweptCapsuleMoveResult
+    {
+        public readonly Vector3 FinalPosition;
+        public readonly Vector3 ResultingVelocity;
+        public readonly bool HitWall;
+        public readonly bool HitGround;
+        public readonly bool HitCeiling;
+        public readonly Vector3 LastWallNormal;
+        public readonly Vector3 GroundNormal;
+        public readonly SurfaceAcousticType GroundSurface;
+
+        public SweptCapsuleMoveResult(
+            Vector3 finalPosition,
+            Vector3 resultingVelocity,
+            bool hitWall,
+            bool hitGround,
+            bool hitCeiling,
+            Vector3 lastWallNormal,
+            Vector3 groundNormal,
+            SurfaceAcousticType groundSurface)
+        {
+            FinalPosition = finalPosition;
+            ResultingVelocity = resultingVelocity;
+            HitWall = hitWall;
+            HitGround = hitGround;
+            HitCeiling = hitCeiling;
+            LastWallNormal = lastWallNormal;
+            GroundNormal = groundNormal;
+            GroundSurface = groundSurface;
+        }
+    }
+
+    /// <summary>
+    /// Validated two-stage high-wall mantle geometry target (wall face hit + top walkable landing spot with headroom clearance).
+    /// </summary>
+    public readonly struct HighWallMantleCandidate
+    {
+        public readonly Vector3 WallHitPoint;
+        public readonly Vector3 WallNormal;
+        public readonly Vector3 LipClearancePosition;
+        public readonly Vector3 LandingPosition;
+        public readonly float ClimbHeightMeters;
+        public readonly bool RequiresCrouchAtLanding;
+        public readonly bool HasWallFaceBounds;
+        public readonly Vector3 WallFaceLeftEndpoint;
+        public readonly Vector3 WallFaceRightEndpoint;
+
+        public HighWallMantleCandidate(
+            Vector3 wallHitPoint,
+            Vector3 wallNormal,
+            Vector3 lipClearancePosition,
+            Vector3 landingPosition,
+            float climbHeightMeters,
+            bool requiresCrouchAtLanding,
+            bool hasWallFaceBounds = false,
+            Vector3 wallFaceLeftEndpoint = default,
+            Vector3 wallFaceRightEndpoint = default)
+        {
+            WallHitPoint = wallHitPoint;
+            WallNormal = wallNormal;
+            LipClearancePosition = lipClearancePosition;
+            LandingPosition = landingPosition;
+            ClimbHeightMeters = climbHeightMeters;
+            RequiresCrouchAtLanding = requiresCrouchAtLanding;
+            HasWallFaceBounds = hasWallFaceBounds;
+            WallFaceLeftEndpoint = wallFaceLeftEndpoint;
+            WallFaceRightEndpoint = wallFaceRightEndpoint;
+        }
+    }
+
+    /// <summary>
+    /// Physics shape-cast abstraction (capsule/ray/depenetration/high-wall mantle detection) allowing
+    /// zero-allocation Unity Physics probes at runtime and deterministic verification in EditMode tests.
     /// </summary>
     public interface ITraversalProbeBackend
     {
         bool IsPathClear(Vector3 capsuleBottom, Vector3 capsuleTop, float radius, Vector3 direction, float maxDistance);
         bool CheckGround(Vector3 origin, float maxDistance, out Vector3 groundPoint, out Vector3 groundNormal, out SurfaceAcousticType surfaceType);
         bool ValidateGeometrySurface(Vector3 origin, Vector3 direction, float maxDistance, out Vector3 hitPoint, out Vector3 hitNormal);
+
+        bool TryDetectHighWallMantle(
+            Vector3 actorPosition,
+            Vector3 forwardDirection,
+            float capsuleRadius,
+            float standingHeight,
+            float crouchHeight,
+            float skinWidth,
+            float minClimbHeight,
+            float maxClimbHeight,
+            float forwardProbeDistance,
+            float landingForwardInset,
+            out HighWallMantleCandidate candidate);
+
+        SweptCapsuleMoveResult MoveAndSlideCapsule(
+            Vector3 startPosition,
+            Vector3 displacement,
+            Vector3 currentVelocity,
+            float capsuleRadius,
+            float capsuleHeight,
+            float skinWidth,
+            int maxIterations,
+            float maxSlopeAngleDegrees);
+
+        Vector3 ResolveCapsuleDepenetration(
+            Vector3 candidatePosition,
+            float capsuleRadius,
+            float capsuleHeight,
+            float skinWidth);
+    }
+
+    /// <summary>
+    /// Extended zero-allocation ledge obstacle probe contract for perpendicular blocking wall sweeps
+    /// (ignoring the active backing wall) and swept corner-arc clearance checks.
+    /// </summary>
+    public interface ILedgeObstacleProbeBackend : ITraversalProbeBackend
+    {
+        bool IsLateralShimmyBlocked(
+            Vector3 actorFeetPosition,
+            Vector3 shimmyDirection,
+            Vector3 backingWallNormal,
+            float capsuleRadius,
+            float capsuleHeight,
+            float checkDistance,
+            out float safeAdvanceDistance);
+
+        bool IsCornerWrapArcClear(
+            Vector3 fromFeetPosition,
+            Vector3 cornerPivotFeetPosition,
+            Vector3 toFeetPosition,
+            float capsuleRadius,
+            float capsuleHeight);
     }
 
     /// <summary>
@@ -266,6 +415,11 @@ namespace Explorator.Modules.LocomotionAndTraversal
 
         bool TryBeginTraversalAt(
             in TraversalAnchorDescriptor anchor,
+            Vector3 actorPosition,
+            in CharacterCapabilityContext capabilityContext);
+
+        bool TryBeginHighWallMantle(
+            in HighWallMantleCandidate candidate,
             Vector3 actorPosition,
             in CharacterCapabilityContext capabilityContext);
 

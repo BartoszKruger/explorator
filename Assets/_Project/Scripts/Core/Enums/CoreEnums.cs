@@ -59,7 +59,12 @@ namespace Explorator.Core.Enums
         CoopBoostReceive = 7,
         HorizontalPipeHang = 8,
         LedgeDynamicJump = 9,
-        CoopBoostPrepare = 10
+        CoopBoostPrepare = 10,
+        LedgeCornerWrap = 11,
+        LedgeHorizontalJump = 12,
+        LedgeTopEdgeMount = 13,
+        LedgeDropToLower = 14,
+        PipeToWallTopOut = 15
     }
 
     /// <summary>
@@ -93,17 +98,27 @@ namespace Explorator.Core.Enums
         CoverTransitioning = 11,
         CoverLeaning = 12,
         WallMantle = 13,
+        HighWallMantle = WallMantle,
         LedgeHang = 14,
         LedgeShimmy = 15,
         LedgeMantle = 16,
+        HighWallTopOut = LedgeMantle,
         VerticalPipeClimb = 17,
         HorizontalPipeHang = 18,
+        OverheadPipeHang = HorizontalPipeHang,
         HorizontalPipeTraverse = 19,
+        OverheadPipeCrawl = HorizontalPipeTraverse,
         CoopBoostPrepare = 20,
         CoopBoostLaunch = 21,
         CoopBoostReceive = 22,
         SelfBandaging = 23,
-        CoopAssistedBandaging = 24
+        CoopAssistedBandaging = 24,
+        LowObstacleVault = 25,
+        LedgeCornerWrap = 26,
+        LedgeHorizontalJump = 27,
+        LedgeTopEdgeMount = 28,
+        LedgeDropToLower = 29,
+        PipeToWallTopOut = 30
     }
 
     /// <summary>
@@ -310,5 +325,34 @@ namespace Explorator.Core.Enums
         Medium = 1,
         Low = 2,
         Dormant = 3
+    }
+
+    /// <summary>
+    /// Purely functional visual silhouette roles for articulated humanoid proxy rigs (GDO v1.0).
+    /// </summary>
+    public enum HumanoidVisualRole : byte
+    {
+        Player1 = 0,
+        Player2 = 1,
+        StandardPatrolAI = 2,
+        HQCheckInSentryAI = 3
+    }
+
+    /// <summary>
+    /// Compact replicated animation telemetry flags synchronized cleanly across 2-Player Co-op.
+    /// </summary>
+    [Flags]
+    public enum CharacterAnimationFlags : ushort
+    {
+        None = 0,
+        IsLimping = 1 << 0,
+        IsUpperLimbInjured = 1 << 1,
+        IsBlockedActionStagger = 1 << 2,
+        IsWeaponRaised = 1 << 3,
+        IsConversingFaceToFace = 1 << 4,
+        IsRadioGesturing = 1 << 5,
+        IsSelfBandaging = 1 << 6,
+        IsCoopAssistingFirstAid = 1 << 7,
+        IsRecoveringFromUnconscious = 1 << 8
     }
 }

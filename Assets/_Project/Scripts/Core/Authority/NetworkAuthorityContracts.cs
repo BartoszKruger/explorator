@@ -46,6 +46,8 @@ namespace Explorator.Core.Authority
         public uint SequenceTick;
         public Vector3 Position;
         public Quaternion Rotation;
+        public Vector3 Velocity;
+        public Vector3 IkAnchorPosition;
         public CharacterRootState RootState;
         public CharacterSubState SubState;
         public MovementStance Stance;
@@ -54,8 +56,12 @@ namespace Explorator.Core.Authority
         public CoverAttachmentState CoverState;
         public CoverNodeId AttachedCoverNodeId;
         public LeanDirection LeanDirection;
+        public float AimYawDegrees;
+        public float AimPitchDegrees;
         public float NormalizedActionProgress;
         public bool IsLimping;
+        public bool BypassLedgeCatch;
+        public CharacterAnimationFlags AnimationFlags;
         public SimEntityId CoopPartnerEntityId;
 
         public bool Equals(TraversalReplicationState other)
@@ -64,6 +70,8 @@ namespace Explorator.Core.Authority
                 && SequenceTick == other.SequenceTick
                 && Position == other.Position
                 && Rotation == other.Rotation
+                && Velocity == other.Velocity
+                && IkAnchorPosition == other.IkAnchorPosition
                 && RootState == other.RootState
                 && SubState == other.SubState
                 && Stance == other.Stance
@@ -72,8 +80,12 @@ namespace Explorator.Core.Authority
                 && CoverState == other.CoverState
                 && AttachedCoverNodeId == other.AttachedCoverNodeId
                 && LeanDirection == other.LeanDirection
+                && Mathf.Approximately(AimYawDegrees, other.AimYawDegrees)
+                && Mathf.Approximately(AimPitchDegrees, other.AimPitchDegrees)
                 && Mathf.Approximately(NormalizedActionProgress, other.NormalizedActionProgress)
                 && IsLimping == other.IsLimping
+                && BypassLedgeCatch == other.BypassLedgeCatch
+                && AnimationFlags == other.AnimationFlags
                 && CoopPartnerEntityId == other.CoopPartnerEntityId;
         }
     }

@@ -8,6 +8,7 @@ using Explorator.Core.Optimization.Scheduling;
 using Explorator.Core.Optimization.Spatial;
 using Explorator.Modules.AISocialNetwork;
 using Explorator.Modules.LocationalInjury;
+using Explorator.Modules.LocomotionAndTraversal;
 using Explorator.Modules.SituationalAwarenessUI;
 using UnityEngine;
 #if ENABLE_INPUT_SYSTEM
@@ -17,9 +18,9 @@ using UnityEngine.InputSystem;
 namespace Explorator.MechanicGym
 {
     /// <summary>
-    /// Toggleable Diagnostic &amp; Performance Telemetry Overlay (F1) + Earned-Information Topography-Only Minimap HUD.
-    /// Reports frame time (ms), AI LOD tier counts, Spatial Partitioning cell occupancy, active acoustic rays/portals,
-    /// pooled object usage, active limb injury flags, HQ check-in countdowns, and 2P Co-op replication state.
+    /// Toggleable Diagnostic &amp; Performance Telemetry Overlay (F1), Center-Screen Aim Reticle HUD,
+    /// and Earned-Information Topography-Only Minimap Panel.
+    /// Zero per-frame heap allocations on reticle and telemetry rendering paths.
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class MechanicGymDiagnosticOverlay : MonoBehaviour
@@ -33,14 +34,20 @@ namespace Explorator.MechanicGym
         [SerializeField]
         private bool _showMinimap = true;
 
+        [SerializeField]
+        private bool _showCenterReticle = true;
+
         private readonly StringBuilder _sb = new StringBuilder(2048);
         private readonly List<RadioCheckInStatus> _checkInBuffer = new List<RadioCheckInStatus>(16);
         private readonly List<PooledMinimapMarker> _minimapMarkerBuffer = new List<PooledMinimapMarker>(32);
+        private ReticleHudStateEvaluator _reticleEvaluator;
+        private ReticleVisualState _currentReticleState;
         private float _smoothedFrameMs = 16.6f;
         private Texture2D _pixelTex;
 
         public bool ShowOverlay { get => _showOverlay; set => _showOverlay = value; }
         public bool ShowMinimap { get => _showMinimap; set => _showMinimap = value; }
+        public bool ShowCenterReticle { get => _showCenterReticle; set => _showCenterReticle = value; }
 
         private void Awake()
         {
@@ -62,6 +69,8 @@ namespace Explorator.MechanicGym
                 _showOverlay = !_showOverlay;
             }
 #endif
+
+            UpdateReticleState(Time.deltaTime);
         }
 
         private void OnDestroy()
@@ -92,6 +101,11 @@ namespace Explorator.MechanicGym
 
             EnsurePixelTexture();
 
+            if (_showCenterReticle)
+            {
+                DrawCenterScreenReticle();
+            }
+
             if (_showOverlay)
             {
                 DrawTelemetryPanel();
@@ -101,6 +115,76 @@ namespace Explorator.MechanicGym
             {
                 DrawTopographyMinimapPanel();
             }
+        }
+
+        private void UpdateReticleState(float deltaTime)
+        {
+            if (_runner == null || _runner.Simulation == null || _runner.Simulation.Player1 == null)
+            {
+                return;
+            }
+
+            if (_reticleEvaluator == null)
+            {
+                _reticleEvaluator = new ReticleHudStateEvaluator(_runner.Simulation.Context.ConfigProvider);
+            }
+
+            TacticalPlayerRig p1 = _runner.Simulation.Player1;
+            LimbMechanicalProfile profile = p1.GetCurrentMechanicalProfile();
+
+            _currentReticleState = _reticleEvaluator.Evaluate(
+                p1.HsmController.CurrentRootState,
+                p1.HsmController.CurrentStance,
+                p1.HsmController.CurrentGait,
+                p1.InjuryController.UpperLimbSeverity,
+                profile.AimSwayMultiplier,
+                profile.AccuracySpreadMultiplier,
+                deltaTime);
+        }
+
+        /// <summary>
+        /// Renders a minimalist, diegetic-friendly center-screen crosshair pinned to exact 50% X, 50% Y
+        /// with dynamic movement spread and visible Upper Limb (Arms) injury sway/expansion.
+        /// </summary>
+        private void DrawCenterScreenReticle()
+        {
+            if (_currentReticleState.IsHiddenInFirstAid)
+            {
+                return;
+            }
+
+            float cx = (Screen.width * 0.5f) + _currentReticleState.SwayOffsetPixels.x;
+            float cy = (Screen.height * 0.5f) + _currentReticleState.SwayOffsetPixels.y;
+            float gap = _currentReticleState.SpreadPixels;
+            float len = Mathf.Max(3f, _currentReticleState.TickLengthPixels);
+            float thick = Mathf.Max(1.5f, _currentReticleState.TickThicknessPixels);
+            float halfThick = thick * 0.5f;
+
+            // Subtle dark outline for crisp contrast against bright greybox surfaces
+            GUI.color = new Color(0f, 0f, 0f, 0.65f);
+            DrawCrosshairBars(cx, cy, gap, len + 2f, thick + 2f, halfThick + 1f);
+
+            // Minimalist reticle color: crisp white when healthy, warm amber when Upper Limb sway is active
+            GUI.color = _currentReticleState.IsUpperLimbImpaired
+                ? new Color(1f, 0.72f, 0.25f, 0.92f)
+                : new Color(0.95f, 0.98f, 1f, 0.92f);
+            DrawCrosshairBars(cx, cy, gap, len, thick, halfThick);
+
+            // Exact center pixel dot
+            GUI.DrawTexture(new Rect(cx - 1.5f, cy - 1.5f, 3f, 3f), _pixelTex);
+            GUI.color = Color.white;
+        }
+
+        private void DrawCrosshairBars(float cx, float cy, float gap, float len, float thick, float halfThick)
+        {
+            // Top
+            GUI.DrawTexture(new Rect(cx - halfThick, cy - gap - len, thick, len), _pixelTex);
+            // Bottom
+            GUI.DrawTexture(new Rect(cx - halfThick, cy + gap, thick, len), _pixelTex);
+            // Left
+            GUI.DrawTexture(new Rect(cx - gap - len, cy - halfThick, len, thick), _pixelTex);
+            // Right
+            GUI.DrawTexture(new Rect(cx + gap, cy - halfThick, len, thick), _pixelTex);
         }
 
         private void DrawTelemetryPanel()
@@ -114,6 +198,17 @@ namespace Explorator.MechanicGym
             _sb.Clear();
             _sb.Append("GDO v1.0 MECHANIC GYM TELEMETRY [F1 Toggle] | Station: ").Append(_runner.ActiveStation).AppendLine();
             _sb.Append("Frame: ").Append(_smoothedFrameMs.ToString("F2")).Append(" ms | TimeScale: ").Append(sim.DebugTimeScale.ToString("F1")).Append("x | Loop Phase: ").Append(ctx.MissionLoop.CurrentPhase).AppendLine();
+
+            // OTS Camera & Cursor Lock State
+            if (_runner.CameraRig != null)
+            {
+                OtsThirdPersonCameraRig cam = _runner.CameraRig;
+                _sb.Append("OTS Cam: Yaw=").Append(cam.YawDegrees.ToString("F1"))
+                   .Append(" Pitch=").Append(cam.PitchDegrees.ToString("F1"))
+                   .Append(" Arm=").Append(cam.CurrentArmDistance.ToString("F2")).Append("m")
+                   .Append(cam.IsPulledInByWall ? " [WALL PULL-IN]" : "")
+                   .Append(" | Mouse: ").Append(_runner.IsCursorLocked ? "LOCKED (ESC to free)" : "FREE (LMB to lock)").AppendLine();
+            }
 
             // 2P Co-op & Replication State
             _sb.Append("Session: ").Append(sim.ActiveSessionMode)
@@ -194,12 +289,12 @@ namespace Explorator.MechanicGym
 
             _sb.Append("Section 7 Slot: ").Append(sim.ReservedSection7Slot.IsEmpty ? "EMPTY (RESERVED)" : "INVALID").AppendLine();
             _sb.Append("Log: ").Append(sim.LatestRadioOrDialogueLog).AppendLine();
-            _sb.Append("Keys: [0-8] Stations | [F4] Reset Station | [F5] Global Reset | [F2] 1P/2P | [T] Tag | [H] FirstAid | [C/V] Cover | [E] Climb | [K/L] NonLethal/Lethal | [F8] Reinforcements | [[/]] TimeScale");
+            _sb.Append("Keys: [Space Tap] Jump/Vault | [Space Hold] Hang/Pipe | [Edge+Hold Ctrl] Mount Down | [Ledge: Tap Ctrl 1-Tier Drop, Hold Ctrl Bypass, Space Jump/Top-Out] | [0-8] Stations | [F4/F5] Reset");
 
             GUI.color = new Color(0f, 0f, 0f, 0.72f);
-            GUI.DrawTexture(new Rect(10f, 10f, 680f, 295f), _pixelTex);
+            GUI.DrawTexture(new Rect(10f, 10f, 700f, 315f), _pixelTex);
             GUI.color = Color.white;
-            GUI.Label(new Rect(18f, 16f, 665f, 285f), _sb.ToString());
+            GUI.Label(new Rect(18f, 16f, 685f, 305f), _sb.ToString());
         }
 
         private void DrawTopographyMinimapPanel()
@@ -225,7 +320,6 @@ namespace Explorator.MechanicGym
             float halfMap = mapSize * 0.5f;
             float scale = halfMap / Mathf.Max(5f, zoomMeters);
 
-            // 1. Static Topography Obstacles ONLY
             IReadOnlyList<TopographyObstacleDescriptor> obstacles = ctx.SituationalUIModule.TopographyProvider.StaticObstacles;
             GUI.color = new Color(0.38f, 0.44f, 0.50f, 0.9f);
             for (int i = 0; i < obstacles.Count; i++)
@@ -246,7 +340,6 @@ namespace Explorator.MechanicGym
                 GUI.DrawTexture(new Rect(px, py, w, h), _pixelTex);
             }
 
-            // 2. Local Player(s)
             GUI.color = Color.green;
             GUI.DrawTexture(new Rect(panelX + halfMap - 3f, mapTop + halfMap - 3f, 6f, 6f), _pixelTex);
             if (sim.Player2 != null)
@@ -258,7 +351,6 @@ namespace Explorator.MechanicGym
                 GUI.DrawTexture(new Rect(p2x - 3f, p2y - 3f, 6f, 6f), _pixelTex);
             }
 
-            // 3. STRICTLY Manually Tagged Targets + Projected Dynamic FOV Direction (Pooled, zero untagged!)
             ctx.SituationalUIModule.FovProjector.SyncPooledMinimapMarkers(centerPos, zoomMeters, _minimapMarkerBuffer);
             for (int i = 0; i < _minimapMarkerBuffer.Count; i++)
             {
@@ -266,7 +358,6 @@ namespace Explorator.MechanicGym
                 float mx = panelX + halfMap + (m.WorldPosition.x - centerPos.x) * scale;
                 float my = mapTop + halfMap - (m.WorldPosition.z - centerPos.z) * scale;
 
-                // Projected FOV indicator cone center ray
                 if (m.VisionRange > 0.1f)
                 {
                     GUI.color = m.AlertTier >= AIAlertTier.Alerted

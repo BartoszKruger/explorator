@@ -83,7 +83,10 @@ namespace Explorator.MechanicGym
                 }
 
                 Collider collider = go.GetComponent<Collider>();
-                if (collider != null && block.IsTriggerColliderOnly)
+                if (collider != null
+                    && (block.IsTriggerColliderOnly
+                        || block.Category == GreyboxVisualCategory.Pipe
+                        || block.Category == GreyboxVisualCategory.Ledge))
                 {
                     collider.isTrigger = true;
                 }

@@ -32,7 +32,21 @@ namespace Explorator.Modules.LocomotionAndTraversal
         private Quaternion _rotation = Quaternion.identity;
         private Vector3 _velocity;
         private float _airbornePeakY;
+        private float _airLaunchHorizontalSpeed;
         private float _noiseEmissionTimer;
+        private float _aimYawDegrees;
+        private float _aimPitchDegrees;
+        private float _spaceHoldDuration;
+        private float _pipeRegrabCooldownRemaining;
+        private float _blockedActionStaggerTimer;
+        private bool _wasSpaceHeldLastTick;
+        private bool _spaceDeferredForHoldCheck;
+        private bool _ignoreSpaceUntilReleasedOnPipe;
+        private bool _wasControlHeldLastTick;
+        private float _controlHoldDuration;
+        private bool _controlPressPendingOnLedge;
+        private bool _ignoreControlUntilReleased;
+        private bool _bypassLedgeCatch;
         private bool _isGrounded = true;
         private SimEntityId _activeCoopPartnerId = SimEntityId.Invalid;
         private TraversalReplicationState _lastReplicatedState;
@@ -46,6 +60,8 @@ namespace Explorator.Modules.LocomotionAndTraversal
         public Vector3 Position => _position;
         public Quaternion Rotation => _rotation;
         public Vector3 Velocity => _velocity;
+        public float AimYawDegrees => _aimYawDegrees;
+        public float AimPitchDegrees => _aimPitchDegrees;
         public bool IsGrounded => _isGrounded;
         public bool IsInSafeCover => CurrentRootState == CharacterRootState.Cover
             && _coverController != null
@@ -56,6 +72,27 @@ namespace Explorator.Modules.LocomotionAndTraversal
         public MovementAcousticProfile LastEmittedAcousticProfile { get; private set; } = MovementAcousticProfile.Silent;
         public float LastEmittedNoiseRadius { get; private set; }
         public int TraversalProbesExecutedLastTick { get; private set; }
+        public float PipeRegrabCooldownRemaining => _pipeRegrabCooldownRemaining;
+        public bool IsBlockedActionStaggerActive => _blockedActionStaggerTimer > 0f;
+        public bool BypassLedgeCatch => _bypassLedgeCatch;
+        public Vector3 ActiveIkAnchorPosition
+        {
+            get
+            {
+                if (_traversalController == null || !_traversalController.IsTraversing)
+                {
+                    return Vector3.zero;
+                }
+
+                if (_traversalController is TacticalParkourTraversalController parkour
+                    && parkour.CurrentLedgeOrPipePoint.sqrMagnitude > 0.0001f)
+                {
+                    return parkour.CurrentLedgeOrPipePoint;
+                }
+
+                return _traversalController.ActiveAnchor.WorldPosition;
+            }
+        }
 
         public TacticalCharacterHsmController(
             SimEntityId entityId,
@@ -97,6 +134,12 @@ namespace Explorator.Modules.LocomotionAndTraversal
             }
         }
 
+        public void RecordExternalAcousticEmission(MovementAcousticProfile profile, float noiseRadius)
+        {
+            LastEmittedAcousticProfile = profile;
+            LastEmittedNoiseRadius = noiseRadius;
+        }
+
         public void ResetToGroundedAt(Vector3 worldPosition)
         {
             _coverController?.DetachCover();
@@ -113,6 +156,16 @@ namespace Explorator.Modules.LocomotionAndTraversal
             NormalizedActionProgress = 0f;
             LastEmittedAcousticProfile = MovementAcousticProfile.Silent;
             LastEmittedNoiseRadius = 0f;
+            _spaceHoldDuration = 0f;
+            _pipeRegrabCooldownRemaining = 0f;
+            _wasSpaceHeldLastTick = false;
+            _spaceDeferredForHoldCheck = false;
+            _ignoreSpaceUntilReleasedOnPipe = false;
+            _wasControlHeldLastTick = false;
+            _controlHoldDuration = 0f;
+            _controlPressPendingOnLedge = false;
+            _ignoreControlUntilReleased = false;
+            _bypassLedgeCatch = false;
         }
 
         public void SetCoopBoostState(bool isActive, bool isBooster, SimEntityId partnerEntityId, float normalizedProgress)
@@ -195,17 +248,63 @@ namespace Explorator.Modules.LocomotionAndTraversal
             }
 
             TraversalProbesExecutedLastTick = 0;
+            _aimYawDegrees = input.AimYawDegrees;
+            _aimPitchDegrees = input.AimPitchDegrees;
+
+            // Update deterministic Spacebar Tap/Hold tracker & pipe re-grab cooldown
+            if (_pipeRegrabCooldownRemaining > 0f)
+            {
+                _pipeRegrabCooldownRemaining = Mathf.Max(0f, _pipeRegrabCooldownRemaining - deltaTime);
+            }
+            if (_blockedActionStaggerTimer > 0f)
+            {
+                _blockedActionStaggerTimer = Mathf.Max(0f, _blockedActionStaggerTimer - deltaTime);
+            }
+
+            bool freshSpaceDown = input.JumpPressed || (input.SpaceHeld && !_wasSpaceHeldLastTick);
+            bool spaceReleased = input.SpaceReleased || (!input.SpaceHeld && _wasSpaceHeldLastTick);
+            if (input.SpaceHeld)
+            {
+                _spaceHoldDuration += deltaTime;
+            }
+            else
+            {
+                _spaceHoldDuration = 0f;
+                _ignoreSpaceUntilReleasedOnPipe = false;
+            }
+
+            // Deterministic Control (Ctrl) Tap vs Hold tracker with mount-latch safety
+            bool freshControlDown = input.ControlPressed || (input.ControlHeld && !_wasControlHeldLastTick);
+            bool controlReleased = input.ControlReleased || (!input.ControlHeld && _wasControlHeldLastTick);
+            if (input.ControlHeld)
+            {
+                _controlHoldDuration += deltaTime;
+            }
+            else
+            {
+                if (!_controlPressPendingOnLedge)
+                {
+                    _controlHoldDuration = 0f;
+                }
+                if (!input.ControlPressed)
+                {
+                    _ignoreControlUntilReleased = false;
+                }
+            }
 
             // 1. Highest priority HSM override: Combat First Aid defenseless lock (GDO Section 3)
             if (capabilityContext.IsInFirstAid)
             {
                 _velocity = Vector3.zero;
+                _spaceDeferredForHoldCheck = false;
                 CurrentGait = LocomotionGait.Idle;
                 CurrentRootState = CharacterRootState.FirstAid;
                 CurrentSubState = capabilityContext.ActiveFirstAidMode == FirstAidMode.CoopPartnerAssisted
                     ? CharacterSubState.CoopAssistedBandaging
                     : CharacterSubState.SelfBandaging;
                 NormalizedActionProgress = capabilityContext.FirstAidNormalizedProgress;
+                _wasSpaceHeldLastTick = input.SpaceHeld;
+                _wasControlHeldLastTick = input.ControlHeld;
                 ReplicateIfChanged();
                 return;
             }
@@ -227,7 +326,7 @@ namespace Explorator.Modules.LocomotionAndTraversal
             switch (CurrentRootState)
             {
                 case CharacterRootState.Traversal:
-                    TickTraversalRootState(in input, in capabilityContext, deltaTime);
+                    TickTraversalRootState(in input, in capabilityContext, freshSpaceDown, freshControlDown, controlReleased, deltaTime);
                     break;
 
                 case CharacterRootState.Cover:
@@ -239,16 +338,20 @@ namespace Explorator.Modules.LocomotionAndTraversal
                     break;
 
                 default:
-                    TickGroundedRootState(in input, in capabilityContext, deltaTime);
+                    TickGroundedRootState(in input, in capabilityContext, freshSpaceDown, spaceReleased, deltaTime);
                     break;
             }
 
+            _wasSpaceHeldLastTick = input.SpaceHeld;
+            _wasControlHeldLastTick = input.ControlHeld;
             ReplicateIfChanged();
         }
 
         private void TickGroundedRootState(
             in LocomotionInputSnapshot input,
             in CharacterCapabilityContext capabilityContext,
+            bool freshSpaceDown,
+            bool spaceReleased,
             float deltaTime)
         {
             LocomotionAndTraversalConfig locoCfg = _configProvider.Current.LocomotionAndTraversal;
@@ -257,6 +360,7 @@ namespace Explorator.Modules.LocomotionAndTraversal
             // Cover-seek transition (probing cover nodes ONLY when cover toggle is requested)
             if (input.CoverTogglePressed)
             {
+                _spaceDeferredForHoldCheck = false;
                 TraversalProbesExecutedLastTick++;
                 if (_coverController.TryAttachNearestCover(_position, _rotation * Vector3.forward, locoCfg.CoverAttachMaxDistance))
                 {
@@ -274,8 +378,48 @@ namespace Explorator.Modules.LocomotionAndTraversal
                 }
             }
 
-            // Selective vertical traversal entry: probe ONLY when near a climbable volume & interact pressed
+            // Top-Down Edge Mount (Approach elevated walkable edge + Hold Control -> climb down into LedgeHang)
+            if (input.ControlHeld
+                && !_ignoreControlUntilReleased
+                && _isGrounded
+                && _pipeRegrabCooldownRemaining <= 0f)
+            {
+                if (capabilityContext.HasCapability(MechanicalCapabilityFlags.VerticalTraversal))
+                {
+                    if (TryEngageTopEdgeLedgeMount(in input, in capabilityContext, locoCfg))
+                    {
+                        // CRITICAL INPUT LATCH SAFETY: consume active Control hold so character stays safely hanging
+                        // on the top ledge and does NOT immediately drop until Control is released and re-pressed!
+                        _ignoreControlUntilReleased = true;
+                        _controlPressPendingOnLedge = false;
+                        _controlHoldDuration = 0f;
+                        _spaceDeferredForHoldCheck = false;
+                        return;
+                    }
+                }
+                else if (capabilityContext.IsLimping && _position.y >= 0.8f)
+                {
+                    // GDO Section 3: Lower Limb injury blocks top-edge ledge mounting
+                    _blockedActionStaggerTimer = 0.35f;
+                }
+            }
+
+            // Hold Space (>= spaceClimbHoldThresholdSec): Climb High Walls / Containers / Roofs OR Attach to Pipes
+            if (input.SpaceHeld
+                && _spaceHoldDuration >= locoCfg.SpaceClimbHoldThresholdSec
+                && _pipeRegrabCooldownRemaining <= 0f
+                && capabilityContext.HasCapability(MechanicalCapabilityFlags.VerticalTraversal))
+            {
+                if (TryEngageSpaceHoldPipeOrWall(in input, in capabilityContext, locoCfg))
+                {
+                    _spaceDeferredForHoldCheck = false;
+                    return;
+                }
+            }
+
+            // Explicit interact press (E) for ledges/pipes/anchors near climbable volumes
             if (input.TraversalInteractPressed
+                && _pipeRegrabCooldownRemaining <= 0f
                 && capabilityContext.HasCapability(MechanicalCapabilityFlags.VerticalTraversal)
                 && _environmentRegistry.HasNearbyClimbableVolume(_position, locoCfg.TraversalProbeRadius))
             {
@@ -289,26 +433,91 @@ namespace Explorator.Modules.LocomotionAndTraversal
                     out TraversalAnchorDescriptor anchor)
                     && _traversalController.TryBeginTraversalAt(in anchor, _position, in capabilityContext))
                 {
-                    _velocity = Vector3.zero;
-                    _position = _traversalController.CurrentAnchorPosition;
-                    _isGrounded = false;
-                    CurrentGait = LocomotionGait.Idle;
-                    CurrentRootState = CharacterRootState.Traversal;
-                    CurrentSubState = _traversalController.ActiveTraversalSubState;
+                    EnterTraversalFromCurrentAnchor(input.SpaceHeld);
                     return;
                 }
             }
 
-            // Obstacle jump — strictly gated by Lower Limb injury lock (NO double-jumps!)
-            if (input.JumpPressed && _isGrounded && capabilityContext.HasCapability(MechanicalCapabilityFlags.ObstacleJump))
+            // Spacebar Tap vs Hold disambiguation for Grounded Tactical Jump (strictly gated by Lower Limb injury lock)
+            bool triggerJump = false;
+            if (_spaceDeferredForHoldCheck)
             {
-                _isGrounded = false;
-                _velocity.y = locoCfg.ObstacleJumpVelocity;
-                _airbornePeakY = _position.y;
-                CurrentRootState = CharacterRootState.Airborne;
-                CurrentSubState = CharacterSubState.ObstacleJump;
-                NormalizedActionProgress = 0f;
-                return;
+                if (spaceReleased || !input.SpaceHeld)
+                {
+                    _spaceDeferredForHoldCheck = false;
+                    triggerJump = true;
+                }
+                else if (_spaceHoldDuration >= locoCfg.SpaceClimbHoldThresholdSec)
+                {
+                    _spaceDeferredForHoldCheck = false;
+                    // Hold threshold reached without latching a wall/pipe -> execute jump cleanly
+                    triggerJump = true;
+                }
+            }
+            else if (freshSpaceDown && _isGrounded)
+            {
+                if (input.SpaceHeld
+                    && _pipeRegrabCooldownRemaining <= 0f
+                    && capabilityContext.HasCapability(MechanicalCapabilityFlags.VerticalTraversal)
+                    && HasImmediateSpaceHoldClimbTarget(in input, locoCfg))
+                {
+                    // Standing directly against a climbable wall or vertical pipe: wait up to SpaceClimbHoldThresholdSec
+                    // to disambiguate Tap (Jump) vs Hold (Climb/Pipe Attach)
+                    _spaceDeferredForHoldCheck = true;
+                }
+                else
+                {
+                    // Open space or single-frame tap: zero-latency immediate tactical jump
+                    triggerJump = true;
+                }
+            }
+
+            if (triggerJump && _isGrounded)
+            {
+                if (capabilityContext.HasCapability(MechanicalCapabilityFlags.ObstacleJump))
+                {
+                    // Check for waist-high Low Obstacle Vault on Space tap (GDO Section 2.1)
+                    if (_probeBackend != null
+                        && _traversalController is TacticalParkourTraversalController vaultCtrl
+                        && _probeBackend.TryDetectHighWallMantle(
+                            _position,
+                            ResolveClimbProbeForward(in input),
+                            locoCfg.CapsuleRadius,
+                            locoCfg.CapsuleHeight,
+                            locoCfg.CapsuleCrouchHeight,
+                            locoCfg.CapsuleSkinWidth,
+                            locoCfg.MinHighWallClimbHeight,
+                            locoCfg.LowObstacleMaxVaultHeight,
+                            locoCfg.HighWallForwardProbeDistance,
+                            locoCfg.HighWallLandingForwardInset,
+                            out HighWallMantleCandidate lowObs)
+                        && lowObs.ClimbHeightMeters <= locoCfg.LowObstacleMaxVaultHeight
+                        && vaultCtrl.TryBeginLowObstacleVault(in lowObs, _position, in capabilityContext))
+                    {
+                        EnterTraversalFromCurrentAnchor(mountedViaSpaceHold: false);
+                        return;
+                    }
+
+                    _isGrounded = false;
+                    _airLaunchHorizontalSpeed = new Vector3(_velocity.x, 0f, _velocity.z).magnitude;
+                    _velocity.y = locoCfg.ObstacleJumpVelocity;
+                    _airbornePeakY = _position.y;
+                    CurrentRootState = CharacterRootState.Airborne;
+                    CurrentSubState = CharacterSubState.ObstacleJump;
+                    NormalizedActionProgress = 0f;
+                    return;
+                }
+                else if (capabilityContext.IsLimping)
+                {
+                    // GDO Section 3: Grounded stagger/refusal visual reaction when jump/climb attempted with Lower Limb injury
+                    _blockedActionStaggerTimer = 0.35f;
+                }
+            }
+            else if ((input.SpaceHeld && _spaceHoldDuration >= locoCfg.SpaceClimbHoldThresholdSec || input.TraversalInteractPressed)
+                && !capabilityContext.HasCapability(MechanicalCapabilityFlags.VerticalTraversal)
+                && capabilityContext.IsLimping)
+            {
+                _blockedActionStaggerTimer = 0.35f;
             }
 
             // Compute desired stance & gait strictly per GDO Section 2 & 3
@@ -357,28 +566,83 @@ namespace Explorator.Modules.LocomotionAndTraversal
             // Apply Lower Limb injury speed penalty
             targetSpeed *= Mathf.Clamp01(capabilityContext.MoveSpeedMultiplier);
 
-            // Weighty grounded inertia (acceleration / deceleration)
+            // Battlefield-grade snappy ground acceleration, braking & counter-strafe direction reversal boost
             Vector3 currentPlanarVel = new Vector3(_velocity.x, 0f, _velocity.z);
             Vector3 targetPlanarVel = moveDir * targetSpeed;
-            float accel = targetPlanarVel.sqrMagnitude > currentPlanarVel.sqrMagnitude
-                ? locoCfg.AccelerationRate
-                : locoCfg.DecelerationRate;
+            float currentSpeed = currentPlanarVel.magnitude;
+
+            float accel;
+            if (targetPlanarVel.sqrMagnitude <= 0.0001f)
+            {
+                accel = locoCfg.DecelerationRate;
+            }
+            else if (currentSpeed > 0.2f && Vector3.Dot(currentPlanarVel / currentSpeed, moveDir) < 0.5f)
+            {
+                // Sharp pivot or counter-strafe (A -> D / W -> S): apply DirectionChangeBoost for crisp turnaround
+                float boost = Mathf.Max(1f, locoCfg.DirectionChangeBoost);
+                accel = Mathf.Max(locoCfg.AccelerationRate, locoCfg.DecelerationRate) * boost;
+            }
+            else
+            {
+                accel = targetPlanarVel.sqrMagnitude >= currentPlanarVel.sqrMagnitude
+                    ? locoCfg.AccelerationRate
+                    : locoCfg.DecelerationRate;
+            }
 
             Vector3 nextPlanarVel = Vector3.MoveTowards(currentPlanarVel, targetPlanarVel, accel * deltaTime);
             _velocity = new Vector3(nextPlanarVel.x, 0f, nextPlanarVel.z);
-            _position += _velocity * deltaTime;
 
-            // Smooth weighty facing rotation
-            if (nextPlanarVel.sqrMagnitude > 0.01f)
+            // Deterministic swept capsule collision resolution (ZERO wall clipping!)
+            float activeHeight = CurrentStance == MovementStance.Standing
+                ? locoCfg.CapsuleHeight
+                : locoCfg.CapsuleCrouchHeight;
+
+            if (_probeBackend != null)
             {
-                Quaternion targetRot = Quaternion.LookRotation(nextPlanarVel.normalized, Vector3.up);
+                SweptCapsuleMoveResult moveRes = _probeBackend.MoveAndSlideCapsule(
+                    _position,
+                    _velocity * deltaTime,
+                    _velocity,
+                    locoCfg.CapsuleRadius,
+                    activeHeight,
+                    locoCfg.CapsuleSkinWidth,
+                    locoCfg.MaxCollisionSlideIterations,
+                    locoCfg.MaxSlopeAngleDegrees);
+
+                _position = moveRes.FinalPosition;
+                _velocity = new Vector3(moveRes.ResultingVelocity.x, 0f, moveRes.ResultingVelocity.z);
+            }
+            else
+            {
+                _position += _velocity * deltaTime;
+            }
+
+            // Camera-relative tactical orientation (faces aim vector in OTS tactical stance, or move dir when sprinting)
+            Vector3 desiredFacing = Vector3.zero;
+            if (input.OrientTowardAim && CurrentGait != LocomotionGait.Sprint)
+            {
+                Vector3 camFwd = new Vector3(input.CameraForwardPlanar.x, 0f, input.CameraForwardPlanar.z);
+                if (camFwd.sqrMagnitude > 0.001f)
+                {
+                    desiredFacing = camFwd.normalized;
+                }
+            }
+            else if (_velocity.sqrMagnitude > 0.01f)
+            {
+                desiredFacing = new Vector3(_velocity.x, 0f, _velocity.z).normalized;
+            }
+
+            if (desiredFacing.sqrMagnitude > 0.001f)
+            {
+                Quaternion targetRot = Quaternion.LookRotation(desiredFacing, Vector3.up);
                 _rotation = Quaternion.RotateTowards(_rotation, targetRot, locoCfg.TurnSpeedDegreesPerSecond * deltaTime);
             }
 
-            // Ground validation if physics backend is attached
+            // Ground validation & gentle snap when physics backend is attached
             if (_probeBackend != null)
             {
-                if (_probeBackend.CheckGround(_position + Vector3.up * 0.25f, 0.55f, out Vector3 groundPt, out _, out SurfaceAcousticType surface))
+                float groundCheckDist = Mathf.Max(0.45f, locoCfg.MaxStepOffsetMeters + 0.2f);
+                if (_probeBackend.CheckGround(_position + Vector3.up * 0.25f, groundCheckDist, out Vector3 groundPt, out _, out SurfaceAcousticType surface))
                 {
                     _position.y = groundPt.y;
                     CurrentGroundSurface = surface;
@@ -387,6 +651,7 @@ namespace Explorator.Modules.LocomotionAndTraversal
                 else
                 {
                     _isGrounded = false;
+                    _airLaunchHorizontalSpeed = new Vector3(_velocity.x, 0f, _velocity.z).magnitude;
                     _airbornePeakY = _position.y;
                     CurrentRootState = CharacterRootState.Airborne;
                     CurrentSubState = CharacterSubState.Falling;
@@ -395,7 +660,7 @@ namespace Explorator.Modules.LocomotionAndTraversal
             }
 
             // Update deterministic Grounded HSM sub-state
-            float horizontalSpeed = nextPlanarVel.magnitude;
+            float horizontalSpeed = new Vector3(_velocity.x, 0f, _velocity.z).magnitude;
             if (horizontalSpeed <= 0.05f)
             {
                 CurrentSubState = CharacterSubState.Idle;
@@ -431,55 +696,118 @@ namespace Explorator.Modules.LocomotionAndTraversal
         {
             LocomotionAndTraversalConfig locoCfg = _configProvider.Current.LocomotionAndTraversal;
 
-            _velocity.y += locoCfg.Gravity * deltaTime;
-            _position += _velocity * deltaTime;
-            if (_position.y > _airbornePeakY)
+            // Active mid-air directional steering & counter-strafing (clamped to realistic tactical jump speed)
+            Vector3 airWishDir = ComputePlanarMoveDirection(input.MoveAxis, input.CameraForwardPlanar, out float airInputMag);
+            Vector3 planarVel = new Vector3(_velocity.x, 0f, _velocity.z);
+            float baseAirCap = locoCfg.StandingWalkSpeed * Mathf.Max(0.5f, locoCfg.AirMaxHorizontalSpeedMultiplier);
+            float maxAirSpeed = Mathf.Max(_airLaunchHorizontalSpeed, baseAirCap) * Mathf.Clamp01(capabilityContext.MoveSpeedMultiplier);
+
+            if (airInputMag > 0.02f)
             {
-                _airbornePeakY = _position.y;
+                Vector3 desiredAirVel = airWishDir * (maxAirSpeed * airInputMag);
+                float airAccel = Mathf.Max(1f, locoCfg.AirControlAcceleration);
+                planarVel = Vector3.MoveTowards(planarVel, desiredAirVel, airAccel * deltaTime);
+            }
+            else if (locoCfg.AirDrag > 0f)
+            {
+                planarVel = Vector3.MoveTowards(planarVel, Vector3.zero, locoCfg.AirDrag * deltaTime);
             }
 
-            CurrentSubState = _velocity.y > 0f ? CharacterSubState.ObstacleJump : CharacterSubState.Falling;
+            float effectiveGravity = locoCfg.Gravity * Mathf.Max(0.25f, locoCfg.GravityScale);
+            float nextVelY = _velocity.y + effectiveGravity * deltaTime;
+            _velocity = new Vector3(planarVel.x, nextVelY, planarVel.z);
 
-            // Selective airborne traversal probe: automatically detect ledges / horizontal ceiling pipes while airborne
-            if (capabilityContext.HasCapability(MechanicalCapabilityFlags.VerticalTraversal)
-                && _environmentRegistry.HasNearbyClimbableVolume(_position, locoCfg.TraversalProbeRadius))
-            {
-                TraversalProbesExecutedLastTick++;
-                if ((input.TraversalInteractPressed || input.JumpPressed || _velocity.y <= 0.5f)
-                    && _environmentRegistry.TryFindBestAnchor(
-                        _position,
-                        _rotation * Vector3.forward,
-                        locoCfg.TraversalProbeRadius,
-                        locoCfg.MaxGrabReachDistance,
-                        allowCoopOnlyAnchors: false,
-                        out TraversalAnchorDescriptor anchor)
-                    && _traversalController.TryBeginTraversalAt(in anchor, _position, in capabilityContext))
-                {
-                    _velocity = Vector3.zero;
-                    _position = _traversalController.CurrentAnchorPosition;
-                    CurrentRootState = CharacterRootState.Traversal;
-                    CurrentSubState = _traversalController.ActiveTraversalSubState;
-                    return;
-                }
-            }
-
-            // Ground landing check (via physics backend or y <= 0 plane fallback for headless simulation)
+            // Execute full swept capsule collision mid-air so air-steering into a wall slides cleanly with ZERO clipping
             bool landed = false;
             float landingY = 0f;
             if (_probeBackend != null)
             {
-                if (_velocity.y <= 0f
-                    && _probeBackend.CheckGround(_position + Vector3.up * 0.25f, 0.5f, out Vector3 groundPt, out _, out SurfaceAcousticType surface))
+                SweptCapsuleMoveResult airMove = _probeBackend.MoveAndSlideCapsule(
+                    _position,
+                    _velocity * deltaTime,
+                    _velocity,
+                    locoCfg.CapsuleRadius,
+                    locoCfg.CapsuleHeight,
+                    locoCfg.CapsuleSkinWidth,
+                    locoCfg.MaxCollisionSlideIterations,
+                    locoCfg.MaxSlopeAngleDegrees);
+
+                _position = airMove.FinalPosition;
+                _velocity = airMove.ResultingVelocity;
+
+                if (airMove.HitGround && _velocity.y <= 0.05f)
+                {
+                    landed = true;
+                    landingY = _position.y;
+                    CurrentGroundSurface = airMove.GroundSurface;
+                }
+                else if (_velocity.y <= 0f
+                    && _probeBackend.CheckGround(_position + Vector3.up * 0.25f, 0.35f, out Vector3 groundPt, out _, out SurfaceAcousticType surface))
                 {
                     landed = true;
                     landingY = groundPt.y;
                     CurrentGroundSurface = surface;
                 }
             }
-            else if (_position.y <= 0f && _velocity.y <= 0f)
+            else
             {
-                landed = true;
-                landingY = 0f;
+                _position += _velocity * deltaTime;
+                if (_position.y <= 0f && _velocity.y <= 0f)
+                {
+                    landed = true;
+                    landingY = 0f;
+                }
+            }
+
+            if (_position.y > _airbornePeakY)
+            {
+                _airbornePeakY = _position.y;
+            }
+
+            // Maintain OTS facing mid-air
+            if (input.OrientTowardAim)
+            {
+                Vector3 camFwd = new Vector3(input.CameraForwardPlanar.x, 0f, input.CameraForwardPlanar.z);
+                if (camFwd.sqrMagnitude > 0.001f)
+                {
+                    Quaternion targetRot = Quaternion.LookRotation(camFwd.normalized, Vector3.up);
+                    _rotation = Quaternion.RotateTowards(_rotation, targetRot, locoCfg.TurnSpeedDegreesPerSecond * deltaTime);
+                }
+            }
+
+            CurrentSubState = _velocity.y > 0f ? CharacterSubState.ObstacleJump : CharacterSubState.Falling;
+
+            // Airborne Hold-Space Pipe Grab (overhead ceiling pipes & vertical pipes) & High-Wall Mantle
+            // Skipped completely while BypassLedgeCatch is active (Hold Control full bypass drop to ground!)
+            if (!landed
+                && !_bypassLedgeCatch
+                && _pipeRegrabCooldownRemaining <= 0f
+                && capabilityContext.HasCapability(MechanicalCapabilityFlags.VerticalTraversal))
+            {
+                if (input.SpaceHeld && TryEngageSpaceHoldPipeOrWall(in input, in capabilityContext, locoCfg))
+                {
+                    // Residual upward jump velocity is smoothly cancelled inside EnterTraversalFromCurrentAnchor
+                    return;
+                }
+
+                // Selective airborne ledge/anchor probe near climbable volumes
+                if (_environmentRegistry.HasNearbyClimbableVolume(_position, locoCfg.TraversalProbeRadius))
+                {
+                    TraversalProbesExecutedLastTick++;
+                    if ((input.TraversalInteractPressed || input.SpaceHeld || _velocity.y <= 0.5f)
+                        && _environmentRegistry.TryFindBestAnchor(
+                            _position,
+                            _rotation * Vector3.forward,
+                            locoCfg.TraversalProbeRadius,
+                            locoCfg.MaxGrabReachDistance,
+                            allowCoopOnlyAnchors: false,
+                            out TraversalAnchorDescriptor anchor)
+                        && _traversalController.TryBeginTraversalAt(in anchor, _position, in capabilityContext))
+                    {
+                        EnterTraversalFromCurrentAnchor(input.SpaceHeld);
+                        return;
+                    }
+                }
             }
 
             if (landed)
@@ -488,8 +816,27 @@ namespace Explorator.Modules.LocomotionAndTraversal
                 float fallHeight = _airbornePeakY - landingY;
                 _velocity.y = 0f;
                 _isGrounded = true;
+                _bypassLedgeCatch = false;
                 CurrentRootState = CharacterRootState.Grounded;
                 CurrentSubState = CharacterSubState.Idle;
+
+                // GDO Section 4.1: Emit landing acoustic impulse proportional to fall height
+                if (fallHeight >= 0.8f)
+                {
+                    AcousticPropagationConfig acCfg = _configProvider.Current.AcousticPropagation;
+                    float heightFactor = Mathf.Clamp(fallHeight / 3.0f, 0.35f, 1.5f);
+                    float landingNoiseRadius = acCfg.TraversalDynamicJumpNoiseRadius * heightFactor;
+                    LastEmittedAcousticProfile = MovementAcousticProfile.TraversalDynamic;
+                    LastEmittedNoiseRadius = landingNoiseRadius;
+                    _onEmitNoise?.Invoke(new CharacterNoiseEmission(
+                        AuthorityEntityId,
+                        _position,
+                        MovementAcousticProfile.TraversalDynamic,
+                        AcousticImpulseCategory.Traversal,
+                        CurrentGroundSurface,
+                        landingNoiseRadius,
+                        Mathf.Clamp01(heightFactor)));
+                }
 
                 // GDO Section 3: High falls apply discrete Lower Limb trauma!
                 if (fallHeight >= locoCfg.MinFallHeightForLegInjuryMeters)
@@ -556,6 +903,9 @@ namespace Explorator.Modules.LocomotionAndTraversal
         private void TickTraversalRootState(
             in LocomotionInputSnapshot input,
             in CharacterCapabilityContext capabilityContext,
+            bool freshSpaceDown,
+            bool freshControlDown,
+            bool controlReleased,
             float deltaTime)
         {
             // Co-op boost sub-states are advanced externally by CoopBoostCoordinator
@@ -566,44 +916,162 @@ namespace Explorator.Modules.LocomotionAndTraversal
                 return;
             }
 
-            if (input.DropFromTraversalPressed)
+            LocomotionAndTraversalConfig locoCfg = _configProvider.Current.LocomotionAndTraversal;
+            bool isAttachedToPipe = _traversalController.ActiveTraversalMode == TraversalMode.PipeClimb
+                || _traversalController.ActiveTraversalMode == TraversalMode.HorizontalPipeHang;
+            bool isHangingOnLedge = _traversalController.ActiveTraversalMode == TraversalMode.LedgeHang
+                || _traversalController.ActiveTraversalMode == TraversalMode.LedgeShimmy;
+
+            // Pipe-to-Ledge Jump (VerticalPipeClimb -> LedgeHang):
+            // While climbing a vertical pipe, holding A/D + fresh Space leaps sideways onto an adjacent ledge!
+            if (_traversalController.ActiveTraversalMode == TraversalMode.PipeClimb
+                && freshSpaceDown
+                && !_ignoreSpaceUntilReleasedOnPipe
+                && _traversalController is TacticalParkourTraversalController pipeCtrl
+                && pipeCtrl.TryExecuteVerticalPipeSpaceAction(input.MoveAxis, in capabilityContext))
             {
+                _ignoreSpaceUntilReleasedOnPipe = input.SpaceHeld;
+                CurrentSubState = _traversalController.ActiveTraversalSubState;
+                return;
+            }
+
+            // Deterministic Control (Ctrl) Ledge Descent State Machine (Tap Control = 1-Tier Drop, Hold Control = Full Ground Bypass):
+            bool triggerStandardDrop = false;
+            bool triggerBypassDrop = false;
+
+            if (isHangingOnLedge)
+            {
+                float holdThreshold = locoCfg.ControlDropHoldThresholdSec > 0.05f ? locoCfg.ControlDropHoldThresholdSec : 0.25f;
+
+                if (freshControlDown && !_ignoreControlUntilReleased)
+                {
+                    if (input.ControlHeld)
+                    {
+                        // Start tracking Tap vs Hold while hanging on ledge
+                        _controlPressPendingOnLedge = true;
+                        _controlHoldDuration = deltaTime;
+                    }
+                    else
+                    {
+                        // Single-frame Control tap (ControlPressed without ControlHeld)
+                        _controlPressPendingOnLedge = false;
+                        if (TryExecuteTapControlSingleTierDrop(in capabilityContext))
+                        {
+                            return;
+                        }
+                        triggerStandardDrop = true;
+                    }
+                }
+                else if (_controlPressPendingOnLedge)
+                {
+                    if (controlReleased || !input.ControlHeld)
+                    {
+                        // Released before hold threshold -> TAP CONTROL (single-tier drop & catch if lower ledge exists!)
+                        _controlPressPendingOnLedge = false;
+                        _controlHoldDuration = 0f;
+                        if (TryExecuteTapControlSingleTierDrop(in capabilityContext))
+                        {
+                            return;
+                        }
+                        triggerStandardDrop = true;
+                    }
+                    else if (_controlHoldDuration >= holdThreshold)
+                    {
+                        // Held >= controlDropHoldThresholdSec -> HOLD CONTROL (full bypass drop straight to ground!)
+                        _controlPressPendingOnLedge = false;
+                        _ignoreControlUntilReleased = true;
+                        triggerBypassDrop = true;
+                    }
+                }
+            }
+            else
+            {
+                _controlPressPendingOnLedge = false;
+            }
+
+            // Dismount Rules:
+            // - On Pipes: Fresh Space press (when not leaping onto an adjacent ledge) OR Control (Ctrl) OR explicit drop releases immediately.
+            // - On Ledges: Tap Control (no lower ledge below) OR Hold Control (full bypass drop) OR explicit drop releases into Airborne.
+            bool dismountByFreshSpace = isAttachedToPipe && freshSpaceDown && !_ignoreSpaceUntilReleasedOnPipe;
+            bool dismountPipeByControl = isAttachedToPipe && freshControlDown && !_ignoreControlUntilReleased;
+
+            if (dismountByFreshSpace || dismountPipeByControl || triggerStandardDrop || triggerBypassDrop || input.DropFromTraversalPressed)
+            {
+                Vector3 releasePos = _position;
+                if ((isAttachedToPipe || isHangingOnLedge) && _traversalController is TacticalParkourTraversalController concreteTraversal)
+                {
+                    releasePos = concreteTraversal.ComputePipeOrLedgeDismountPosition(_position);
+                }
+
                 _traversalController.AbortTraversal();
+                _position = releasePos;
                 _isGrounded = false;
                 _airbornePeakY = _position.y;
+                _airLaunchHorizontalSpeed = 0f;
                 _velocity = Vector3.zero;
+                _pipeRegrabCooldownRemaining = locoCfg.PipeRegrabCooldownSec;
+                _ignoreSpaceUntilReleasedOnPipe = false;
+                _controlPressPendingOnLedge = false;
+                _bypassLedgeCatch = triggerBypassDrop;
                 CurrentRootState = CharacterRootState.Airborne;
                 CurrentSubState = CharacterSubState.Falling;
                 NormalizedActionProgress = 0f;
                 return;
             }
 
-            // Dynamic horizontal or vertical ledge-to-ledge jump
-            if (input.JumpPressed && input.MoveAxis.sqrMagnitude > 0.04f)
+            // Fresh Space press while in LedgeHang -> Priority 1 (Horizontal A/D+Space) -> Priority 2 (Backward S+Space)
+            // -> Priority 3A (Upward Ledge Jump) vs Priority 3B (HighWallTopOut Mantle if Neutral/W and no upper ledge exists)
+            if (isHangingOnLedge && freshSpaceDown && !_ignoreSpaceUntilReleasedOnPipe)
             {
                 TraversalProbesExecutedLastTick++;
-                if (_traversalController.TryDynamicLedgeJump(input.MoveAxis, _rotation * Vector3.forward, in capabilityContext))
+                if (_traversalController is TacticalParkourTraversalController ledgeCtrl
+                    && ledgeCtrl.TryExecuteLedgeHangSpaceAction(input.MoveAxis, in capabilityContext))
                 {
+                    _ignoreSpaceUntilReleasedOnPipe = input.SpaceHeld;
                     CurrentSubState = _traversalController.ActiveTraversalSubState;
                     return;
                 }
             }
 
-            _traversalController.TickTraversal(
-                input.MoveAxis,
-                mantlePressed: input.TraversalInteractPressed,
-                in capabilityContext,
-                deltaTime,
-                out Vector3 updatedPos,
-                out bool completedTraversal);
+            Vector3 updatedPos;
+            bool completedTraversal;
+            if (_traversalController is TacticalParkourTraversalController parkourCtrl)
+            {
+                parkourCtrl.TickTraversal(
+                    input.MoveAxis,
+                    mantlePressed: input.TraversalInteractPressed,
+                    sprintHeld: input.SprintHeld,
+                    slowHeld: input.SlowWalkHeld,
+                    in capabilityContext,
+                    deltaTime,
+                    out updatedPos,
+                    out completedTraversal);
+                _rotation = parkourCtrl.DesiredTraversalRotation;
+            }
+            else
+            {
+                _traversalController.TickTraversal(
+                    input.MoveAxis,
+                    mantlePressed: input.TraversalInteractPressed,
+                    in capabilityContext,
+                    deltaTime,
+                    out updatedPos,
+                    out completedTraversal);
+            }
 
             _position = updatedPos;
             NormalizedActionProgress = _traversalController.NormalizedTraversalProgress;
 
             if (completedTraversal || !_traversalController.IsTraversing)
             {
+                // Clean HighWallTopOut -> Grounded state & physics handoff: explicitly clear all residual traversal/ledge flags
+                _traversalController.AbortTraversal();
                 _isGrounded = true;
                 _airbornePeakY = _position.y;
+                _velocity = Vector3.zero;
+                _ignoreSpaceUntilReleasedOnPipe = false;
+                _controlPressPendingOnLedge = false;
+                _bypassLedgeCatch = false;
                 CurrentRootState = CharacterRootState.Grounded;
                 CurrentSubState = CharacterSubState.Idle;
                 NormalizedActionProgress = 0f;
@@ -612,6 +1080,271 @@ namespace Explorator.Modules.LocomotionAndTraversal
             {
                 CurrentSubState = _traversalController.ActiveTraversalSubState;
             }
+        }
+
+        private bool TryExecuteTapControlSingleTierDrop(in CharacterCapabilityContext capabilityContext)
+        {
+            TraversalProbesExecutedLastTick++;
+            if (_traversalController is TacticalParkourTraversalController ledgeCtrl
+                && ledgeCtrl.TryBeginDropToLowerLedge(in capabilityContext))
+            {
+                CurrentSubState = _traversalController.ActiveTraversalSubState;
+                return true;
+            }
+
+            return false;
+        }
+
+        private bool TryEngageTopEdgeLedgeMount(
+            in LocomotionInputSnapshot input,
+            in CharacterCapabilityContext capabilityContext,
+            LocomotionAndTraversalConfig locoCfg)
+        {
+            if (!(_traversalController is TacticalParkourTraversalController parkourCtrl))
+            {
+                return false;
+            }
+
+            TraversalProbesExecutedLastTick++;
+            Vector3 approachDir = ResolveClimbProbeForward(in input);
+            float forwardReach = locoCfg.TopEdgeMountForwardReach > 0.2f ? locoCfg.TopEdgeMountForwardReach : 1.15f;
+
+            // 1. Registered perimeter ledge spline right beneath/at the walkable drop-off edge
+            if (_environmentRegistry.TryFindTopEdgeLedgeMountTarget(
+                _position,
+                approachDir,
+                forwardReach,
+                out TraversalAnchorDescriptor topLedge,
+                out Vector3 lipEntryPoint))
+            {
+                if (parkourCtrl.TryBeginTopEdgeMount(in topLedge, _position, lipEntryPoint, _rotation, in capabilityContext))
+                {
+                    EnterTraversalFromCurrentAnchor(mountedViaSpaceHold: false);
+                    return true;
+                }
+            }
+
+            // 2. Fallback auto-bind for climbable wall/container/roof drop-off lips with no explicit ledge anchor
+            if (_probeBackend != null && _position.y >= 0.9f)
+            {
+                Vector3 edgeOutOrigin = _position + approachDir * forwardReach + Vector3.up * 0.25f;
+                bool hasDropOff = !_probeBackend.CheckGround(edgeOutOrigin, 1.35f, out _, out _, out _);
+                if (hasDropOff
+                    && _probeBackend.ValidateGeometrySurface(
+                        edgeOutOrigin + Vector3.down * 0.55f,
+                        -approachDir,
+                        forwardReach + 0.55f,
+                        out Vector3 wallHitPt,
+                        out Vector3 wallHitNormal))
+                {
+                    Vector3 flatN = new Vector3(wallHitNormal.x, 0f, wallHitNormal.z);
+                    if (flatN.sqrMagnitude > 0.001f)
+                    {
+                        flatN.Normalize();
+                        Vector3 lipPt = new Vector3(wallHitPt.x, _position.y, wallHitPt.z);
+                        Vector3 rightTangent = Vector3.Cross(Vector3.up, -flatN).normalized;
+                        var syntheticTopEdge = new TraversalAnchorDescriptor(
+                            SimEntityId.Invalid,
+                            TraversalMode.LedgeHang,
+                            lipPt,
+                            flatN,
+                            _position.y,
+                            requiresCoopBoost: false,
+                            segmentStart: lipPt - rightTangent * 1.4f,
+                            segmentEnd: lipPt + rightTangent * 1.4f,
+                            mantleDestination: _position);
+
+                        if (parkourCtrl.TryBeginTopEdgeMount(in syntheticTopEdge, _position, lipPt, _rotation, in capabilityContext))
+                        {
+                            EnterTraversalFromCurrentAnchor(mountedViaSpaceHold: false);
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private bool HasImmediateSpaceHoldClimbTarget(in LocomotionInputSnapshot input, LocomotionAndTraversalConfig locoCfg)
+        {
+            TraversalProbesExecutedLastTick++;
+            if (_environmentRegistry.TryFindBestPipeAnchor(
+                _position,
+                locoCfg.VerticalPipeGrabRadius,
+                locoCfg.OverheadPipeGrabReach,
+                out _))
+            {
+                return true;
+            }
+
+            Vector3 probeForward = ResolveClimbProbeForward(in input);
+            if (_probeBackend != null
+                && _probeBackend.TryDetectHighWallMantle(
+                    _position,
+                    probeForward,
+                    locoCfg.CapsuleRadius,
+                    locoCfg.CapsuleHeight,
+                    locoCfg.CapsuleCrouchHeight,
+                    locoCfg.CapsuleSkinWidth,
+                    locoCfg.HighWallLedgeMinHeight,
+                    locoCfg.MaxHighWallClimbHeight,
+                    locoCfg.HighWallForwardProbeDistance,
+                    locoCfg.HighWallLandingForwardInset,
+                    out _))
+            {
+                return true;
+            }
+
+            return _environmentRegistry.TryFindBestAnchor(
+                _position,
+                probeForward,
+                locoCfg.TraversalProbeRadius,
+                locoCfg.MaxGrabReachDistance,
+                allowCoopOnlyAnchors: false,
+                out TraversalAnchorDescriptor anchor)
+                && (anchor.SupportedMode == TraversalMode.WallScale
+                    || anchor.SupportedMode == TraversalMode.LedgeHang
+                    || anchor.SupportedMode == TraversalMode.LedgeShimmy
+                    || anchor.SupportedMode == TraversalMode.LedgeMantle);
+        }
+
+        private bool TryEngageSpaceHoldPipeOrWall(
+            in LocomotionInputSnapshot input,
+            in CharacterCapabilityContext capabilityContext,
+            LocomotionAndTraversalConfig locoCfg)
+        {
+            TraversalProbesExecutedLastTick++;
+            Vector3 probeForward = ResolveClimbProbeForward(in input);
+            TacticalParkourTraversalController parkourCtrl = _traversalController as TacticalParkourTraversalController;
+
+            // 1. Vertical or Overhead Horizontal Pipe Attachment
+            if (_environmentRegistry.TryFindBestPipeAnchor(
+                _position,
+                locoCfg.VerticalPipeGrabRadius,
+                locoCfg.OverheadPipeGrabReach,
+                out TraversalAnchorDescriptor pipeAnchor))
+            {
+                bool attached = parkourCtrl != null
+                    ? parkourCtrl.TryBeginTraversalAt(in pipeAnchor, _position, probeForward, in capabilityContext)
+                    : _traversalController.TryBeginTraversalAt(in pipeAnchor, _position, in capabilityContext);
+                if (attached)
+                {
+                    EnterTraversalFromCurrentAnchor(mountedViaSpaceHold: true);
+                    return true;
+                }
+            }
+
+            // 2. Registered Architectural Ledge (grab & hang in LedgeHang, never auto-mantle!)
+            if (_environmentRegistry.TryFindBestAnchor(
+                _position,
+                probeForward,
+                locoCfg.TraversalProbeRadius,
+                locoCfg.MaxGrabReachDistance,
+                allowCoopOnlyAnchors: false,
+                out TraversalAnchorDescriptor ledgeAnchor)
+                && (ledgeAnchor.SupportedMode == TraversalMode.LedgeHang || ledgeAnchor.SupportedMode == TraversalMode.LedgeShimmy))
+            {
+                bool attached = parkourCtrl != null
+                    ? parkourCtrl.TryBeginTraversalAt(in ledgeAnchor, _position, probeForward, in capabilityContext)
+                    : _traversalController.TryBeginTraversalAt(in ledgeAnchor, _position, in capabilityContext);
+                if (attached)
+                {
+                    EnterTraversalFromCurrentAnchor(mountedViaSpaceHold: true);
+                    return true;
+                }
+            }
+
+            // 3. High Wall / Container / Roof Edge -> Grab & Hang in LedgeHang on Hold Space (NO auto-mantle!)
+            if (_probeBackend != null
+                && _probeBackend.TryDetectHighWallMantle(
+                    _position,
+                    probeForward,
+                    locoCfg.CapsuleRadius,
+                    locoCfg.CapsuleHeight,
+                    locoCfg.CapsuleCrouchHeight,
+                    locoCfg.CapsuleSkinWidth,
+                    locoCfg.HighWallLedgeMinHeight,
+                    locoCfg.MaxHighWallClimbHeight,
+                    locoCfg.HighWallForwardProbeDistance,
+                    locoCfg.HighWallLandingForwardInset,
+                    out HighWallMantleCandidate highWallCandidate))
+            {
+                bool hung = parkourCtrl != null
+                    ? parkourCtrl.TryBeginLedgeHangFromHighWall(in highWallCandidate, _position, in capabilityContext)
+                    : _traversalController.TryBeginHighWallMantle(in highWallCandidate, _position, in capabilityContext);
+                if (hung)
+                {
+                    EnterTraversalFromCurrentAnchor(mountedViaSpaceHold: true);
+                    return true;
+                }
+            }
+
+            // 4. Fallback to registered WallScale / LedgeMantle spatial anchor -> hang on top lip
+            if (_environmentRegistry.TryFindBestAnchor(
+                _position,
+                probeForward,
+                locoCfg.TraversalProbeRadius,
+                locoCfg.MaxGrabReachDistance,
+                allowCoopOnlyAnchors: false,
+                out TraversalAnchorDescriptor wallAnchor)
+                && (wallAnchor.SupportedMode == TraversalMode.WallScale || wallAnchor.SupportedMode == TraversalMode.LedgeMantle))
+            {
+                var hangOverride = new TraversalAnchorDescriptor(
+                    wallAnchor.AnchorEntityId,
+                    TraversalMode.LedgeHang,
+                    wallAnchor.WorldPosition,
+                    wallAnchor.SurfaceNormal,
+                    wallAnchor.HeightMeters,
+                    wallAnchor.RequiresCoopBoost,
+                    wallAnchor.SegmentStart,
+                    wallAnchor.SegmentEnd,
+                    wallAnchor.MantleDestination);
+                bool attached = parkourCtrl != null
+                    ? parkourCtrl.TryBeginTraversalAt(in hangOverride, _position, probeForward, in capabilityContext)
+                    : _traversalController.TryBeginTraversalAt(in hangOverride, _position, in capabilityContext);
+                if (attached)
+                {
+                    EnterTraversalFromCurrentAnchor(mountedViaSpaceHold: true);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void EnterTraversalFromCurrentAnchor(bool mountedViaSpaceHold)
+        {
+            _velocity = Vector3.zero;
+            _position = _traversalController.CurrentAnchorPosition;
+            if (_traversalController is TacticalParkourTraversalController parkourCtrl)
+            {
+                _rotation = parkourCtrl.DesiredTraversalRotation;
+            }
+            _isGrounded = false;
+            _spaceDeferredForHoldCheck = false;
+            _ignoreSpaceUntilReleasedOnPipe = mountedViaSpaceHold;
+            CurrentGait = LocomotionGait.Idle;
+            CurrentRootState = CharacterRootState.Traversal;
+            CurrentSubState = _traversalController.ActiveTraversalSubState;
+            NormalizedActionProgress = _traversalController.NormalizedTraversalProgress;
+        }
+
+        private Vector3 ResolveClimbProbeForward(in LocomotionInputSnapshot input)
+        {
+            Vector3 moveDir = ComputePlanarMoveDirection(input.MoveAxis, input.CameraForwardPlanar, out float mag);
+            if (mag > 0.15f)
+            {
+                return moveDir;
+            }
+
+            Vector3 camFwd = new Vector3(input.CameraForwardPlanar.x, 0f, input.CameraForwardPlanar.z);
+            if (camFwd.sqrMagnitude > 0.001f)
+            {
+                return camFwd.normalized;
+            }
+
+            return _rotation * Vector3.forward;
         }
 
         private void EmitGroundedMovementNoise(
@@ -674,12 +1407,20 @@ namespace Explorator.Modules.LocomotionAndTraversal
 
         public TraversalReplicationState CaptureAuthoritativeState(uint tick)
         {
+            CharacterAnimationFlags animFlags = CharacterAnimationFlags.None;
+            if (CurrentSubState == CharacterSubState.LimpingMove) animFlags |= CharacterAnimationFlags.IsLimping;
+            if (_blockedActionStaggerTimer > 0f) animFlags |= CharacterAnimationFlags.IsBlockedActionStagger;
+            if (CurrentSubState == CharacterSubState.SelfBandaging) animFlags |= CharacterAnimationFlags.IsSelfBandaging;
+            if (CurrentSubState == CharacterSubState.CoopAssistedBandaging) animFlags |= CharacterAnimationFlags.IsCoopAssistingFirstAid;
+
             return new TraversalReplicationState
             {
                 EntityId = AuthorityEntityId,
                 SequenceTick = tick,
                 Position = _position,
                 Rotation = _rotation,
+                Velocity = _velocity,
+                IkAnchorPosition = ActiveIkAnchorPosition,
                 RootState = CurrentRootState,
                 SubState = CurrentSubState,
                 Stance = CurrentStance,
@@ -688,8 +1429,12 @@ namespace Explorator.Modules.LocomotionAndTraversal
                 CoverState = _coverController != null ? _coverController.AttachmentState : CoverAttachmentState.None,
                 AttachedCoverNodeId = _coverController != null ? _coverController.AttachedNodeId : CoverNodeId.Invalid,
                 LeanDirection = _coverController != null ? _coverController.ActiveLean : LeanDirection.None,
+                AimYawDegrees = _aimYawDegrees,
+                AimPitchDegrees = _aimPitchDegrees,
                 NormalizedActionProgress = NormalizedActionProgress,
                 IsLimping = CurrentSubState == CharacterSubState.LimpingMove,
+                BypassLedgeCatch = _bypassLedgeCatch,
+                AnimationFlags = animFlags,
                 CoopPartnerEntityId = _activeCoopPartnerId
             };
         }
@@ -707,6 +1452,8 @@ namespace Explorator.Modules.LocomotionAndTraversal
             CurrentSubState = state.SubState;
             CurrentStance = state.Stance;
             CurrentGait = state.Gait;
+            _aimYawDegrees = state.AimYawDegrees;
+            _aimPitchDegrees = state.AimPitchDegrees;
             NormalizedActionProgress = state.NormalizedActionProgress;
             _activeCoopPartnerId = state.CoopPartnerEntityId;
             _isGrounded = state.RootState == CharacterRootState.Grounded

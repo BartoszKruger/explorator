@@ -1,0 +1,20 @@
+{
+    "name": "Explorator.CharacterVisuals",
+    "rootNamespace": "Explorator.CharacterVisuals",
+    "references": [
+        "Explorator.Core",
+        "Explorator.Config",
+        "Explorator.Locomotion",
+        "Explorator.Injury",
+        "Explorator.AISocial"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -12,7 +12,8 @@
         "Explorator.AISocial",
         "Explorator.SituationalUI",
         "Explorator.Bootstrap",
-        "Explorator.MechanicGym"
+        "Explorator.MechanicGym",
+        "Explorator.CharacterVisuals"
     ],
     "includePlatforms": [
         "Editor"

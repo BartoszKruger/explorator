@@ -10,7 +10,8 @@
         "Explorator.Injury",
         "Explorator.AISocial",
         "Explorator.SituationalUI",
-        "Explorator.Bootstrap"
+        "Explorator.Bootstrap",
+        "Explorator.CharacterVisuals"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

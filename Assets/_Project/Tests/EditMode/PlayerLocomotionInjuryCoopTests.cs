@@ -413,7 +413,9 @@ namespace Explorator.Tests.EditMode
             Assert.AreEqual(CharacterRootState.Grounded, p1.HsmController.CurrentRootState);
             Assert.AreEqual(CharacterRootState.Traversal, p2.HsmController.CurrentRootState);
             Assert.AreEqual(CharacterSubState.LedgeHang, p2.HsmController.CurrentSubState);
-            Assert.AreEqual(3.2f, p2.HsmController.Position.y, 0.05f);
+            Assert.AreEqual(3.2f, p2.HsmController.ActiveIkAnchorPosition.y, 0.05f);
+            float expectedHangFeetY = 3.2f - ctx.ConfigProvider.Current.LocomotionAndTraversal.LedgeHangVerticalOffset;
+            Assert.AreEqual(expectedHangFeetY, p2.HsmController.Position.y, 0.05f);
         }
     }
 }

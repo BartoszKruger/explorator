@@ -104,7 +104,13 @@ namespace Explorator.Modules.LocomotionAndTraversal
             AttachmentState = best.CoverHeightType;
             ActiveLean = LeanDirection.None;
             _leanBlend = 0f;
-            CurrentCoverPosition = best.Position;
+            Vector3 snappedPos = best.Position;
+            if (_probeBackend != null)
+            {
+                float height = best.CoverHeightType == CoverAttachmentState.LowCover ? cfg.CapsuleCrouchHeight : cfg.CapsuleHeight;
+                snappedPos = _probeBackend.ResolveCapsuleDepenetration(snappedPos, cfg.CapsuleRadius, height, cfg.CapsuleSkinWidth);
+            }
+            CurrentCoverPosition = snappedPos;
             CurrentLeanWorldOffset = Vector3.zero;
             return true;
         }
@@ -188,15 +194,38 @@ namespace Explorator.Modules.LocomotionAndTraversal
                 _transitionElapsed += deltaTime;
                 CoverTransitionProgress = Mathf.Clamp01(_transitionElapsed / duration);
 
-                // Smoothstep curve for unbroken low-profile cover-to-cover transition
+                // Smoothstep curve for unbroken low-profile cover-to-cover transition clamped against solid geometry
                 float t = CoverTransitionProgress * CoverTransitionProgress * (3f - 2f * CoverTransitionProgress);
-                CurrentCoverPosition = Vector3.Lerp(_transitionStartPos, _transitionTargetNode.Position, t);
+                Vector3 targetLerp = Vector3.Lerp(_transitionStartPos, _transitionTargetNode.Position, t);
+                if (_probeBackend != null)
+                {
+                    SweptCapsuleMoveResult moveRes = _probeBackend.MoveAndSlideCapsule(
+                        CurrentCoverPosition,
+                        targetLerp - CurrentCoverPosition,
+                        Vector3.zero,
+                        cfg.CapsuleRadius,
+                        cfg.CapsuleCrouchHeight,
+                        cfg.CapsuleSkinWidth,
+                        cfg.MaxCollisionSlideIterations,
+                        cfg.MaxSlopeAngleDegrees);
+                    CurrentCoverPosition = moveRes.FinalPosition;
+                }
+                else
+                {
+                    CurrentCoverPosition = targetLerp;
+                }
 
                 if (CoverTransitionProgress >= 1f)
                 {
                     _attachedNode = _transitionTargetNode;
                     AttachmentState = _attachedNode.CoverHeightType;
-                    CurrentCoverPosition = _attachedNode.Position;
+                    Vector3 finalNodePos = _attachedNode.Position;
+                    if (_probeBackend != null)
+                    {
+                        float h = AttachmentState == CoverAttachmentState.LowCover ? cfg.CapsuleCrouchHeight : cfg.CapsuleHeight;
+                        finalNodePos = _probeBackend.ResolveCapsuleDepenetration(finalNodePos, cfg.CapsuleRadius, h, cfg.CapsuleSkinWidth);
+                    }
+                    CurrentCoverPosition = finalNodePos;
                     _transitionTargetNode = null;
                     CoverTransitionProgress = 0f;
                 }
@@ -229,7 +258,23 @@ namespace Explorator.Modules.LocomotionAndTraversal
             }
 
             CurrentLeanWorldOffset = leanOffset;
-            desiredActorPosition = CurrentCoverPosition + leanOffset;
+            Vector3 desired = CurrentCoverPosition + leanOffset;
+            if (_probeBackend != null && leanOffset.sqrMagnitude > 0.0001f)
+            {
+                float h = AttachmentState == CoverAttachmentState.LowCover ? cfg.CapsuleCrouchHeight : cfg.CapsuleHeight;
+                SweptCapsuleMoveResult leanRes = _probeBackend.MoveAndSlideCapsule(
+                    CurrentCoverPosition,
+                    leanOffset,
+                    Vector3.zero,
+                    cfg.CapsuleRadius,
+                    h,
+                    cfg.CapsuleSkinWidth,
+                    cfg.MaxCollisionSlideIterations,
+                    cfg.MaxSlopeAngleDegrees);
+                desired = leanRes.FinalPosition;
+                CurrentLeanWorldOffset = desired - CurrentCoverPosition;
+            }
+            desiredActorPosition = desired;
         }
 
         public void DetachCover()
