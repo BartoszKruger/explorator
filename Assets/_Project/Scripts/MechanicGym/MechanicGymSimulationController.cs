@@ -45,6 +45,7 @@ namespace Explorator.MechanicGym
         private readonly string _balanceConfigJsonPath;
         private readonly Func<SimEntityId, Vector3> _playerPositionLookupDelegate;
         private readonly Func<Vector3[], int> _allPlayerPositionsDelegate;
+        private readonly Func<Vector3[], int> _allPlayerVisualTargetsDelegate;
 
         private bool _disposed;
 
@@ -52,6 +53,9 @@ namespace Explorator.MechanicGym
         public GameArchitectureContext Context { get; private set; }
         public TacticalPlayerRig Player1 { get; private set; }
         public TacticalPlayerRig Player2 { get; private set; }
+        public PlayerSlotId ActiveControlledPlayerSlot { get; private set; } = PlayerSlotId.Player1;
+        public TacticalPlayerRig ActiveControlledPlayer => ActiveControlledPlayerSlot == PlayerSlotId.Player2 && Player2 != null ? Player2 : Player1;
+        public TacticalPlayerRig InactivePartnerPlayer => ActiveControlledPlayer == Player1 ? Player2 : Player1;
         public EmptyReservedEquipmentSlot ReservedSection7Slot { get; }
         public GameSessionMode ActiveSessionMode { get; private set; }
         public float DebugTimeScale { get; private set; } = 1f;
@@ -78,6 +82,7 @@ namespace Explorator.MechanicGym
             _customTraversalProbeBackend = customTraversalProbeBackend;
             _playerPositionLookupDelegate = LookupPlayerPosition;
             _allPlayerPositionsDelegate = FillActivePlayerPositions;
+            _allPlayerVisualTargetsDelegate = FillActivePlayerVisualTargets;
 
             BuildContextAndRegisterStaticBlueprint(initialMode);
         }
@@ -120,9 +125,165 @@ namespace Explorator.MechanicGym
 
             // Re-initialize authoritative session when toggling between strict 1P and 2P Co-op
             BuildContextAndRegisterStaticBlueprint(targetMode);
+            if (targetMode == GameSessionMode.SinglePlayer)
+            {
+                ActiveControlledPlayerSlot = PlayerSlotId.Player1;
+            }
             LatestRadioOrDialogueLog = targetMode == GameSessionMode.TwoPlayerCoop
                 ? "Session initialized: 2-Player Co-op."
                 : "Session initialized: Single-Player.";
+        }
+
+        /// <summary>
+        /// Switches active local input &amp; camera control between Player 1 and Player 2 in 2-Player Co-op mode.
+        /// The inactive operative holds their current position, stance, or First Aid state cleanly.
+        /// </summary>
+        public bool ToggleActiveControlledPlayer()
+        {
+            if (ActiveSessionMode != GameSessionMode.TwoPlayerCoop || Player2 == null)
+            {
+                ActiveControlledPlayerSlot = PlayerSlotId.Player1;
+                LatestRadioOrDialogueLog = "Switch P1/P2 requires 2-Player Co-op mode (press [F2]).";
+                return false;
+            }
+
+            ActiveControlledPlayerSlot = ActiveControlledPlayerSlot == PlayerSlotId.Player1
+                ? PlayerSlotId.Player2
+                : PlayerSlotId.Player1;
+            LatestRadioOrDialogueLog = $"Active operative switched to {ActiveControlledPlayerSlot}.";
+            return true;
+        }
+
+        /// <summary>
+        /// Handles [F] Combat First Aid for the active operative:
+        /// - If the inactive partner in 2P Co-op is injured and behind cover nearby, initiates accelerated Co-op Medical Support.
+        /// - Otherwise signals whether solo First Aid should toggle on the active operative.
+        /// </summary>
+        public bool TryTriggerCoopMedicalAssistFromActivePlayer()
+        {
+            TacticalPlayerRig active = ActiveControlledPlayer;
+            TacticalPlayerRig partner = InactivePartnerPlayer;
+            if (active == null || partner == null || !partner.InjuryController.HasAnyInjury)
+            {
+                return false;
+            }
+
+            if (active.TryAssistPartnerFirstAid(partner))
+            {
+                LatestRadioOrDialogueLog = $"{active.PlayerSlot} assisting {partner.PlayerSlot} Combat First Aid (accelerated).";
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Handles [B] 2P Co-op Vertical Boost from the active operative to elevate their partner onto the high ledge.
+        /// </summary>
+        public bool TryTriggerCoopBoostFromActivePlayer()
+        {
+            TacticalPlayerRig active = ActiveControlledPlayer;
+            TacticalPlayerRig partner = InactivePartnerPlayer;
+            if (active == null || partner == null)
+            {
+                LatestRadioOrDialogueLog = "Co-op Boost requires 2-Player Co-op mode (press [F2]).";
+                return false;
+            }
+
+            if (TryGetAnchorByLabel("S2_CoopBoostHighLedge", out TraversalAnchorDescriptor highLedge)
+                && active.TryBoostPartnerToAnchor(partner, in highLedge))
+            {
+                LatestRadioOrDialogueLog = $"{active.PlayerSlot} boosting {partner.PlayerSlot} onto high Co-op ledge!";
+                return true;
+            }
+
+            LatestRadioOrDialogueLog = "Move both P1 & P2 near the Co-op Boost High Wall (Station 2) to boost.";
+            return false;
+        }
+
+        /// <summary>
+        /// Advances the Mechanic Gym routing <paramref name="activePlayerInput"/> to <see cref="ActiveControlledPlayer"/>
+        /// while keeping <see cref="InactivePartnerPlayer"/> parked stably in their current stance/cover/First Aid state.
+        /// </summary>
+        public void TickGymForActivePlayer(float deltaTime, in LocomotionInputSnapshot activePlayerInput)
+        {
+            if (ActiveControlledPlayerSlot == PlayerSlotId.Player2 && Player2 != null)
+            {
+                LocomotionInputSnapshot p1Idle = BuildParkedIdleInput(Player1);
+                TickGym(deltaTime, in p1Idle, in activePlayerInput);
+            }
+            else
+            {
+                LocomotionInputSnapshot p2Idle = BuildParkedIdleInput(Player2);
+                TickGym(deltaTime, in activePlayerInput, in p2Idle);
+            }
+        }
+
+        /// <summary>
+        /// Builds a zero-allocation 3D sight pose (eye position + 3D look vector) for an operative so both Player 1
+        /// and Player 2 can evaluate Direct Line-of-Sight minimap visibility simultaneously in 2-Player Co-op.
+        /// </summary>
+        public static OperativeSightPose BuildOperativeSightPose(
+            TacticalPlayerRig rig,
+            Vector3? activeCameraForward3DOverride = null)
+        {
+            if (rig == null)
+            {
+                return OperativeSightPose.Inactive;
+            }
+
+            TacticalCharacterHsmController hsm = rig.HsmController;
+            Vector3 look3D;
+            if (activeCameraForward3DOverride.HasValue && activeCameraForward3DOverride.Value.sqrMagnitude > 0.0001f)
+            {
+                look3D = activeCameraForward3DOverride.Value.normalized;
+            }
+            else if (Mathf.Abs(hsm.AimYawDegrees) > 0.001f || Mathf.Abs(hsm.AimPitchDegrees) > 0.001f)
+            {
+                look3D = Quaternion.Euler(hsm.AimPitchDegrees, hsm.AimYawDegrees, 0f) * Vector3.forward;
+            }
+            else
+            {
+                look3D = hsm.Rotation * Vector3.forward;
+            }
+
+            return new OperativeSightPose(
+                rig.PlayerSlot,
+                hsm.VisualPerceptionTargetPosition,
+                look3D,
+                isActive: true);
+        }
+
+        private static LocomotionInputSnapshot BuildParkedIdleInput(TacticalPlayerRig rig)
+        {
+            if (rig == null)
+            {
+                return default;
+            }
+
+            Vector3 fwd = rig.HsmController.Rotation * Vector3.forward;
+            fwd.y = 0f;
+            if (fwd.sqrMagnitude <= 0.001f)
+            {
+                fwd = Vector3.forward;
+            }
+            else
+            {
+                fwd.Normalize();
+            }
+
+            return new LocomotionInputSnapshot(
+                Vector2.zero,
+                fwd,
+                rig.HsmController.CurrentStance,
+                sprintHeld: false,
+                slowWalkHeld: false,
+                coverTogglePressed: false,
+                traversalInteractPressed: false,
+                requestedLean: LeanDirection.None,
+                aimYawDegrees: rig.HsmController.AimYawDegrees,
+                aimPitchDegrees: rig.HsmController.AimPitchDegrees,
+                orientTowardAim: false);
         }
 
         public void TeleportPlayersToStation(GymStationId station)
@@ -246,6 +407,7 @@ namespace Explorator.MechanicGym
                         _customVisionBackend,
                         _allPlayerPositionsDelegate,
                         enrollInScheduledHQCheckIns: false);
+                    entry.Controller.SetPlayerVisualTargetsProvider(_allPlayerVisualTargetsDelegate);
                     _agentById[entry.Controller.AgentId] = entry;
                 }
                 else
@@ -443,6 +605,9 @@ namespace Explorator.MechanicGym
                     CoverNodeId = c.CoverNodeId,
                     Position = c.Position,
                     CoverNormal = c.Normal,
+                    SegmentStart = c.SegmentStart,
+                    SegmentEnd = c.SegmentEnd,
+                    CoverHeightMeters = c.CoverHeightMeters,
                     CoverHeightType = c.HeightType,
                     SupportsLeftLean = c.LeftLean,
                     SupportsRightLean = c.RightLean,
@@ -519,6 +684,7 @@ namespace Explorator.MechanicGym
                         _customVisionBackend,
                         _allPlayerPositionsDelegate,
                         spec.EnrollHQCheckIn);
+                    managed.Controller.SetPlayerVisualTargetsProvider(_allPlayerVisualTargetsDelegate);
                     _agentById[managed.Controller.AgentId] = managed;
                 }
 
@@ -607,6 +773,14 @@ namespace Explorator.MechanicGym
             int count = 0;
             if (Player1 != null && count < buffer.Length) buffer[count++] = Player1.HsmController.Position;
             if (Player2 != null && count < buffer.Length) buffer[count++] = Player2.HsmController.Position;
+            return count;
+        }
+
+        private int FillActivePlayerVisualTargets(Vector3[] buffer)
+        {
+            int count = 0;
+            if (Player1 != null && count < buffer.Length) buffer[count++] = Player1.HsmController.VisualPerceptionTargetPosition;
+            if (Player2 != null && count < buffer.Length) buffer[count++] = Player2.HsmController.VisualPerceptionTargetPosition;
             return count;
         }
 

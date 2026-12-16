@@ -99,13 +99,15 @@ namespace Explorator.Core.Optimization.Pooling
     }
 
     /// <summary>
-    /// Pooled UI minimap marker record strictly for manually tagged targets and projected FOV cones.
+    /// Pooled UI minimap marker record for persistent manually tagged targets and transient direct-LoS spotted targets.
     /// </summary>
     public sealed class PooledMinimapMarker : IPoolable
     {
         public TagId TagId;
         public SimEntityId TargetEntityId;
         public PlayerSlotId TaggedBySlot;
+        public MinimapVisibilitySource VisibilitySource;
+        public byte DirectSightBitmask;
         public Vector3 WorldPosition;
         public Vector3 ForwardDirection;
         public float VisionRange;
@@ -122,6 +124,8 @@ namespace Explorator.Core.Optimization.Pooling
             TagId = TagId.Invalid;
             TargetEntityId = SimEntityId.Invalid;
             TaggedBySlot = PlayerSlotId.Invalid;
+            VisibilitySource = MinimapVisibilitySource.None;
+            DirectSightBitmask = 0;
             WorldPosition = Vector3.zero;
             ForwardDirection = Vector3.forward;
             VisionRange = 0f;

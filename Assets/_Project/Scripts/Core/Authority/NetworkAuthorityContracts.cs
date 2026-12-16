@@ -55,6 +55,8 @@ namespace Explorator.Core.Authority
         public TraversalMode TraversalMode;
         public CoverAttachmentState CoverState;
         public CoverNodeId AttachedCoverNodeId;
+        public CoverFacingDirection CoverFacing;
+        public float CompressedCoverHeightMeters;
         public LeanDirection LeanDirection;
         public float AimYawDegrees;
         public float AimPitchDegrees;
@@ -79,6 +81,8 @@ namespace Explorator.Core.Authority
                 && TraversalMode == other.TraversalMode
                 && CoverState == other.CoverState
                 && AttachedCoverNodeId == other.AttachedCoverNodeId
+                && CoverFacing == other.CoverFacing
+                && Mathf.Approximately(CompressedCoverHeightMeters, other.CompressedCoverHeightMeters)
                 && LeanDirection == other.LeanDirection
                 && Mathf.Approximately(AimYawDegrees, other.AimYawDegrees)
                 && Mathf.Approximately(AimPitchDegrees, other.AimPitchDegrees)
@@ -262,6 +266,29 @@ namespace Explorator.Core.Authority
         }
     }
 
+    /// <summary>
+    /// Compact 2-bit direct line-of-sight delta payload synchronized between 2-player co-op peers:
+    /// Bit 0 (1 &lt;&lt; 0) = Player 1 has unobstructed direct sight; Bit 1 (1 &lt;&lt; 1) = Player 2 has unobstructed direct sight.
+    /// Broadcast strictly on bitmask state transitions (zero per-frame chatter).
+    /// </summary>
+    [Serializable]
+    public struct DirectSightBitmaskReplicationState : IEquatable<DirectSightBitmaskReplicationState>
+    {
+        public const byte Player1Bit = 1 << 0;
+        public const byte Player2Bit = 1 << 1;
+
+        public SimEntityId TargetEntityId;
+        public uint SequenceTick;
+        public byte DirectSightBitmask;
+
+        public bool Equals(DirectSightBitmaskReplicationState other)
+        {
+            return TargetEntityId == other.TargetEntityId
+                && SequenceTick == other.SequenceTick
+                && DirectSightBitmask == other.DirectSightBitmask;
+        }
+    }
+
     #endregion
 
     /// <summary>
@@ -285,6 +312,7 @@ namespace Explorator.Core.Authority
         void ReplicateLocationalInjury(in LocationalInjuryReplicationState state);
         void ReplicateFirstAid(in FirstAidReplicationState state);
         void ReplicateManualTag(in ManualTagReplicationState state);
+        void ReplicateDirectSightBitmask(in DirectSightBitmaskReplicationState state);
         void ReplicateAIAlert(in AIAlertReplicationState state);
         void ReplicateConversation(in ConversationReplicationState state);
         void ReplicateCoopTakedown(in CoopTakedownReplicationState state);

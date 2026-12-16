@@ -287,7 +287,9 @@ namespace Explorator.Bootstrap
                 profile.IsLimping,
                 profile.IsDefenselessInFirstAid,
                 mode,
-                progress);
+                progress,
+                profile.ProneSpeedMultiplier,
+                profile.ProneNoiseMultiplier);
         }
 
         public void Dispose()

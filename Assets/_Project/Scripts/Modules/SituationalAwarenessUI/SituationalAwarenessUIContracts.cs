@@ -115,8 +115,33 @@ namespace Explorator.Modules.SituationalAwarenessUI
     }
 
     /// <summary>
-    /// Projected dynamic FOV cone strictly for a manually tagged target.
-    /// Untagged agents and newly arrived reinforcements MUST NEVER produce FOV cone projections or minimap blips.
+    /// Zero-allocation snapshot of one operative's 3D eye anchor and look vector for team Direct-Sight minimap evaluation.
+    /// Bounded strictly to max 2 players (GDO v1.0 Section 6).
+    /// </summary>
+    public readonly struct OperativeSightPose
+    {
+        public readonly PlayerSlotId PlayerSlot;
+        public readonly Vector3 EyePosition;
+        public readonly Vector3 LookDirection3D;
+        public readonly bool IsActive;
+
+        public static OperativeSightPose Inactive => new OperativeSightPose(PlayerSlotId.Invalid, Vector3.zero, Vector3.forward, isActive: false);
+
+        public OperativeSightPose(
+            PlayerSlotId playerSlot,
+            Vector3 eyePosition,
+            Vector3 lookDirection3D,
+            bool isActive = true)
+        {
+            PlayerSlot = playerSlot;
+            EyePosition = eyePosition;
+            LookDirection3D = lookDirection3D;
+            IsActive = isActive && playerSlot != PlayerSlotId.Invalid && lookDirection3D.sqrMagnitude > 0.0001f;
+        }
+    }
+
+    /// <summary>
+    /// Projected dynamic FOV cone for a visible minimap target (persistent manual tag or team direct line-of-sight).
     /// </summary>
     public readonly struct TaggedFovConeProjection
     {
@@ -127,6 +152,8 @@ namespace Explorator.Modules.SituationalAwarenessUI
         public readonly float VisionRangeMeters;
         public readonly float VisionHalfAngleDegrees;
         public readonly AIAlertTier AlertTier;
+        public readonly MinimapVisibilitySource VisibilitySource;
+        public readonly byte DirectSightBitmask;
 
         public TaggedFovConeProjection(
             TagId tagId,
@@ -135,7 +162,9 @@ namespace Explorator.Modules.SituationalAwarenessUI
             Vector3 forwardDirection,
             float visionRangeMeters,
             float visionHalfAngleDegrees,
-            AIAlertTier alertTier)
+            AIAlertTier alertTier,
+            MinimapVisibilitySource visibilitySource = MinimapVisibilitySource.PersistentManualTag,
+            byte directSightBitmask = 0)
         {
             TagId = tagId;
             TargetEntityId = targetEntityId;
@@ -144,6 +173,8 @@ namespace Explorator.Modules.SituationalAwarenessUI
             VisionRangeMeters = visionRangeMeters;
             VisionHalfAngleDegrees = visionHalfAngleDegrees;
             AlertTier = alertTier;
+            VisibilitySource = visibilitySource;
+            DirectSightBitmask = directSightBitmask;
         }
     }
 
@@ -176,20 +207,62 @@ namespace Explorator.Modules.SituationalAwarenessUI
     }
 
     /// <summary>
-    /// Projects dynamic FOV cones onto the topography minimap exclusively for manually tagged targets
-    /// using pre-allocated pooled minimap marker records.
+    /// Projects dynamic FOV cones onto the topography minimap for:
+    /// (A) Transient Direct Line-of-Sight enemies actively seen unobstructed within the player's look cone, and
+    /// (B) Persistent Manually Tagged targets (shared across 2-Player Co-op even behind walls / when looking away).
+    /// Uses pre-allocated pooled minimap marker records with zero per-frame allocations.
     /// </summary>
     public interface ITaggedTargetFovProjector
     {
+        int ActiveDirectSightCount { get; }
+        int LastDirectSightLosRaycastCount { get; }
+
+        byte GetDirectSightBitmask(SimEntityId targetEntityId);
+        void ApplyReplicatedDirectSightBitmask(in DirectSightBitmaskReplicationState state);
+
         int CollectTaggedFovCones(
             Vector3 viewerWorldPosition,
             float minimapZoomMeters,
             List<TaggedFovConeProjection> destination,
             bool clearDestination = true);
 
+        int CollectVisibleFovConesWithDirectSight(
+            Vector3 viewerEyePosition,
+            Vector3 viewerLookDirection3D,
+            Vector3 viewerWorldPosition,
+            float minimapZoomMeters,
+            double currentTimeSeconds,
+            List<TaggedFovConeProjection> destination,
+            bool clearDestination = true);
+
+        int CollectVisibleFovConesForTeamDirectSight(
+            in OperativeSightPose player1Sight,
+            in OperativeSightPose player2Sight,
+            Vector3 minimapCenterWorldPosition,
+            float minimapZoomMeters,
+            double currentTimeSeconds,
+            List<TaggedFovConeProjection> destination,
+            bool clearDestination = true);
+
         int SyncPooledMinimapMarkers(
             Vector3 viewerWorldPosition,
             float minimapZoomMeters,
+            List<PooledMinimapMarker> activeMarkers);
+
+        int SyncPooledMinimapMarkersWithDirectSight(
+            Vector3 viewerEyePosition,
+            Vector3 viewerLookDirection3D,
+            Vector3 viewerWorldPosition,
+            float minimapZoomMeters,
+            double currentTimeSeconds,
+            List<PooledMinimapMarker> activeMarkers);
+
+        int SyncPooledMinimapMarkersForTeamDirectSight(
+            in OperativeSightPose player1Sight,
+            in OperativeSightPose player2Sight,
+            Vector3 minimapCenterWorldPosition,
+            float minimapZoomMeters,
+            double currentTimeSeconds,
             List<PooledMinimapMarker> activeMarkers);
     }
 

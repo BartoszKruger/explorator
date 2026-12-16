@@ -151,7 +151,9 @@ namespace Explorator.Modules.LocationalInjury
                     climbSpeedMultiplier: 0f,
                     climbNoiseMultiplier: 1f,
                     isLimping: LowerLimbSeverity != LimbInjurySeverity.Intact && injuryCfg.LowerLimbImpairedCausesLimp,
-                    isDefenselessInFirstAid: true);
+                    isDefenselessInFirstAid: true,
+                    proneSpeedMultiplier: 0f,
+                    proneNoiseMultiplier: 1f);
             }
 
             MechanicalCapabilityFlags capabilities = MechanicalCapabilityFlags.All;
@@ -162,12 +164,17 @@ namespace Explorator.Modules.LocationalInjury
             float accuracySpreadMult = locoCfg.BaseAccuracySpreadMultiplier;
             float climbSpeedMult = 1f;
             float climbNoiseMult = 1f;
+            float proneSpeedMult = 1f;
+            float proneNoiseMult = 1f;
             bool isLimping = false;
 
             // Lower Limb (Legs) Injury — GDO Section 3 hard locks & limping locomotion
+            // Note: Prone crawling remains ENABLED when legs are injured (at InjuredLegProneSpeedMultiplier)
+            // so the injured operative can still crawl behind cover to perform Combat First Aid.
             if (LowerLimbSeverity == LimbInjurySeverity.Impaired)
             {
                 moveSpeedMult = injuryCfg.LowerLimbImpairedMoveSpeedMultiplier;
+                proneSpeedMult *= injuryCfg.InjuredLegProneSpeedMultiplier > 0.05f ? injuryCfg.InjuredLegProneSpeedMultiplier : 0.65f;
                 isLimping = injuryCfg.LowerLimbImpairedCausesLimp;
 
                 if (injuryCfg.LowerLimbImpairedBlocksSprint)
@@ -187,6 +194,7 @@ namespace Explorator.Modules.LocationalInjury
             else if (LowerLimbSeverity == LimbInjurySeverity.Incapacitated)
             {
                 moveSpeedMult = injuryCfg.LowerLimbIncapacitatedMoveSpeedMultiplier;
+                proneSpeedMult *= injuryCfg.InjuredLegProneSpeedMultiplier > 0.05f ? injuryCfg.InjuredLegProneSpeedMultiplier : 0.65f;
                 isLimping = true;
                 capabilities &= ~MechanicalCapabilityFlags.Sprint;
                 capabilities &= ~MechanicalCapabilityFlags.ObstacleJump;
@@ -201,7 +209,7 @@ namespace Explorator.Modules.LocationalInjury
                 }
             }
 
-            // Upper Limb (Arms) Injury — GDO Section 3 combat handling & slower/noisier climbing
+            // Upper Limb (Arms) Injury — GDO Section 3 combat handling, slower/noisier climbing & slower/noisier prone crawl
             if (UpperLimbSeverity == LimbInjurySeverity.Impaired)
             {
                 aimSwayMult *= injuryCfg.UpperLimbImpairedAimSwayMultiplier;
@@ -210,6 +218,8 @@ namespace Explorator.Modules.LocationalInjury
                 accuracySpreadMult *= injuryCfg.UpperLimbImpairedAccuracySpreadMultiplier;
                 climbSpeedMult *= injuryCfg.UpperLimbImpairedClimbSpeedMultiplier;
                 climbNoiseMult *= injuryCfg.UpperLimbImpairedClimbNoiseMultiplier;
+                proneSpeedMult *= injuryCfg.InjuredArmProneSpeedMultiplier > 0.05f ? injuryCfg.InjuredArmProneSpeedMultiplier : 0.58f;
+                proneNoiseMult *= injuryCfg.InjuredArmProneNoiseMultiplier > 0.1f ? injuryCfg.InjuredArmProneNoiseMultiplier : 1.65f;
 
                 if (injuryCfg.UpperLimbImpairedBlocksTwoHanded)
                 {
@@ -225,6 +235,8 @@ namespace Explorator.Modules.LocationalInjury
                 accuracySpreadMult *= injuryCfg.UpperLimbIncapacitatedAccuracySpreadMultiplier;
                 climbSpeedMult *= injuryCfg.UpperLimbIncapacitatedClimbSpeedMultiplier;
                 climbNoiseMult *= injuryCfg.UpperLimbIncapacitatedClimbNoiseMultiplier;
+                proneSpeedMult *= injuryCfg.InjuredArmProneSpeedMultiplier > 0.05f ? injuryCfg.InjuredArmProneSpeedMultiplier * 0.85f : 0.5f;
+                proneNoiseMult *= injuryCfg.InjuredArmProneNoiseMultiplier > 0.1f ? injuryCfg.InjuredArmProneNoiseMultiplier * 1.15f : 1.9f;
 
                 capabilities &= ~MechanicalCapabilityFlags.SteadyAim;
                 capabilities &= ~MechanicalCapabilityFlags.TwoHandedStabilization;
@@ -253,7 +265,9 @@ namespace Explorator.Modules.LocationalInjury
                 climbSpeedMult,
                 climbNoiseMult,
                 isLimping,
-                isDefenselessInFirstAid: false);
+                isDefenselessInFirstAid: false,
+                proneSpeedMult,
+                proneNoiseMult);
         }
 
         public LocationalInjuryReplicationState CaptureAuthoritativeState(uint tick)

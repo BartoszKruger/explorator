@@ -99,6 +99,9 @@ namespace Explorator.MechanicGym
         public readonly CoverNodeId CoverNodeId;
         public readonly Vector3 Position;
         public readonly Vector3 Normal;
+        public readonly Vector3 SegmentStart;
+        public readonly Vector3 SegmentEnd;
+        public readonly float CoverHeightMeters;
         public readonly CoverAttachmentState HeightType;
         public readonly bool LeftLean;
         public readonly bool RightLean;
@@ -112,12 +115,18 @@ namespace Explorator.MechanicGym
             CoverAttachmentState heightType,
             bool leftLean,
             bool rightLean,
-            bool upLean)
+            bool upLean,
+            Vector3 segmentStart = default,
+            Vector3 segmentEnd = default,
+            float coverHeightMeters = 0f)
         {
             Station = station;
             CoverNodeId = new CoverNodeId(coverId);
             Position = position;
             Normal = normal.normalized;
+            SegmentStart = segmentStart;
+            SegmentEnd = segmentEnd;
+            CoverHeightMeters = coverHeightMeters;
             HeightType = heightType;
             LeftLean = leftLean;
             RightLean = rightLean;
@@ -351,7 +360,7 @@ namespace Explorator.MechanicGym
             // TACTICAL TRAVERSAL TEST GAUNTLET (STAGES 1-5) — VISIBLE IMMEDIATELY BESIDE HUB SPAWN
             // Placed at x = [13..25], z = [3..21] in plain sight of Player 1 spawn (-2, 0, -2)
             // =========================================================================================
-            Signage.Add(new GymSignageSpec(st, new Vector3(16.5f, 6.8f, 1.5f), "TACTICAL TRAVERSAL TEST GAUNTLET (STAGES 1 - 5)"));
+            Signage.Add(new GymSignageSpec(st, new Vector3(16.5f, 7.6f, 1.5f), "TACTICAL TRAVERSAL GAUNTLET\n(STAGES 1 - 5)"));
 
             // STAGE 1 — Wall-Mounted Vertical Pipe to Adjacent Upper Architectural Ledge (2.0m solid walkable top deck!)
             AddBlock(st, "Gauntlet_S1_Wall", new Vector3(16.5f, 2.5f, 5.0f), new Vector3(6.8f, 5.0f, 2.0f), GreyboxVisualCategory.Wall, true);
@@ -365,7 +374,7 @@ namespace Explorator.MechanicGym
                 st, "Gauntlet_S1_UpperLedge", TraversalMode.LedgeHang,
                 new Vector3(17.3f, 3.0f, 3.9f), new Vector3(15.6f, 3.0f, 3.9f), new Vector3(19.0f, 3.0f, 3.9f),
                 Vector3.back, new Vector3(17.3f, 5.05f, 5.0f), 3.0f, false));
-            Signage.Add(new GymSignageSpec(st, new Vector3(16.5f, 5.7f, 3.8f), "STAGE 1: VERTICAL PIPE -> LEDGE (HOLD SPACE + W, THEN D + SPACE)"));
+            Signage.Add(new GymSignageSpec(st, new Vector3(14.5f, 5.75f, 3.8f), "STAGE 1: PIPE -> LEDGE\n[Hold Space+W] Climb | [D+Space] Jump"));
 
             // STAGE 2 — 4-Sided Square Ledge Block (Unobstructed 360-Degree Corner-to-Corner Wrap)
             AddBlock(st, "Gauntlet_S2_SquareBlock", new Vector3(16.0f, 2.2f, 11.5f), new Vector3(4.0f, 4.4f, 4.0f), GreyboxVisualCategory.Wall, true);
@@ -389,7 +398,7 @@ namespace Explorator.MechanicGym
                 st, "Gauntlet_S2_Ledge_West", TraversalMode.LedgeHang,
                 new Vector3(13.95f, 2.0f, 11.5f), new Vector3(13.95f, 2.0f, 13.5f), new Vector3(13.95f, 2.0f, 9.5f),
                 Vector3.left, new Vector3(16.0f, 4.5f, 11.5f), 2.0f, false));
-            Signage.Add(new GymSignageSpec(st, new Vector3(16.0f, 5.2f, 9.4f), "STAGE 2: 4-SIDED SQUARE LEDGE BLOCK (HOLD A/D TO WRAP ALL 4 SIDES)"));
+            Signage.Add(new GymSignageSpec(st, new Vector3(16.0f, 5.15f, 9.2f), "STAGE 2: 4-SIDED BLOCK\n[Hold A/D] Wrap All 4 Corners"));
 
             // STAGES 3 & 4 — Horizontal Left/Right Ledge Jumps + Upward Overhead Ledge Jump (2.0m solid walkable top deck!)
             AddBlock(st, "Gauntlet_S34_Wall", new Vector3(18.5f, 3.0f, 21.0f), new Vector3(11.6f, 6.0f, 2.0f), GreyboxVisualCategory.Wall, true);
@@ -408,8 +417,8 @@ namespace Explorator.MechanicGym
                 st, "Gauntlet_S4_LedgeUpper", TraversalMode.LedgeHang,
                 new Vector3(21.0f, 3.6f, 19.9f), new Vector3(19.0f, 3.6f, 19.9f), new Vector3(23.0f, 3.6f, 19.9f),
                 Vector3.back, new Vector3(21.0f, 6.05f, 21.0f), 3.6f, false));
-            Signage.Add(new GymSignageSpec(st, new Vector3(16.0f, 6.6f, 19.8f), "STAGE 3: HORIZONTAL LEDGE JUMPS (D+SPACE RIGHT / A+SPACE LEFT)"));
-            Signage.Add(new GymSignageSpec(st, new Vector3(21.0f, 5.2f, 19.8f), "STAGE 4: UPWARD OVERHEAD LEDGE (SPACE TO JUMP UP)"));
+            Signage.Add(new GymSignageSpec(st, new Vector3(14.6f, 6.85f, 19.8f), "STAGE 3: HORIZONTAL JUMPS\n[D+Space] Right | [A+Space] Left"));
+            Signage.Add(new GymSignageSpec(st, new Vector3(22.0f, 6.85f, 19.8f), "STAGE 4: OVERHEAD LEDGE\n[Space] Jump Up"));
 
             // STAGE 5 — Opposing Wall Behind Stage 4 with Walkable Top Shelf (y = 4.5m) & 3 Vertically Stacked Ledges
             // Tests: S+Space Backward Jump -> Top-Out Shelf -> Hold Ctrl Top-Edge Mount -> Tap Ctrl 1-Tier Drops -> Hold Ctrl Bypass to Ground!
@@ -429,7 +438,7 @@ namespace Explorator.MechanicGym
                 st, "Gauntlet_S5_LowLedge", TraversalMode.LedgeHang,
                 new Vector3(21.0f, 1.35f, 17.55f), new Vector3(23.0f, 1.35f, 17.55f), new Vector3(19.0f, 1.35f, 17.55f),
                 Vector3.forward, new Vector3(21.0f, 4.55f, 16.5f), 1.35f, false));
-            Signage.Add(new GymSignageSpec(st, new Vector3(21.0f, 5.4f, 17.4f), "STAGE 5: BACK JUMP (S+SPACE) -> SHELF -> CTRL MOUNT / TAP 1-TIER / HOLD BYPASS"));
+            Signage.Add(new GymSignageSpec(st, new Vector3(21.2f, 5.35f, 15.2f), "STAGE 5: BACK JUMP & CTRL DESCENT\n[S+Space] Shelf | [Ctrl] Mount/Tap/Hold"));
         }
 
         private void BuildStation1_LocomotionAndAcoustics()
@@ -456,6 +465,12 @@ namespace Explorator.MechanicGym
             AgentSpecs.Add(new GymAgentSpec(st, "S1_Listener_3m", o + new Vector3(3f, 0f, 0f), Vector3.left, s1Room));
             AgentSpecs.Add(new GymAgentSpec(st, "S1_Listener_8m", o + new Vector3(8f, 0f, 0f), Vector3.left, s1Room));
             AgentSpecs.Add(new GymAgentSpec(st, "S1_Listener_16m", o + new Vector3(11.5f, 0f, 11f), Vector3.left, s1Room));
+
+            // Low-Clearance Prone Crawl Barrier / Underpass (0.85m opening: blocks Stand 1.8m & Crouch 1.2m; fits Prone 0.55m!)
+            AddBlock(st, "S1_ProneUnderpass_PillarL", o + new Vector3(-9.4f, 1.05f, -2.0f), new Vector3(0.8f, 2.1f, 3.2f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "S1_ProneUnderpass_PillarR", o + new Vector3(-5.0f, 1.05f, -2.0f), new Vector3(0.8f, 2.1f, 3.2f), GreyboxVisualCategory.Wall, true);
+            AddBlock(st, "S1_ProneUnderpass_Beam", o + new Vector3(-7.2f, 1.475f, -2.0f), new Vector3(5.2f, 1.25f, 3.2f), GreyboxVisualCategory.Wall, true);
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(-7.2f, 2.95f, -3.8f), "PRONE CRAWL UNDERPASS (0.85m)\n[X] Crawl Under | Stand/Crouch Blocked"));
         }
 
         private void BuildStation2_VerticalTraversalAndParkour()
@@ -660,28 +675,60 @@ namespace Explorator.MechanicGym
         {
             const GymStationId st = GymStationId.Station3_CoverAndPeeking;
             Vector3 o = new Vector3(145f, 0f, 0f);
-            StationSpawnPoints[st] = o + new Vector3(-8f, 0f, -10f);
+            StationSpawnPoints[st] = o + new Vector3(-8f, 0f, -12f);
 
-            AddBlock(st, "S3_Floor", o + new Vector3(0f, -0.5f, 0f), new Vector3(32f, 1f, 30f), GreyboxVisualCategory.Floor, false);
-            Signage.Add(new GymSignageSpec(st, o + new Vector3(0f, 4.2f, -12f), "STATION 3: COVER CHAIN & PEEKING (GDO SEC 2.1)"));
-            TriggerSpecs.Add(new GymTriggerSpec(st, GymTriggerActionType.ResetStation, o + new Vector3(-12f, 0f, -10f), 1.6f, "RESET STATION 3"));
+            AddBlock(st, "S3_Floor", o + new Vector3(0f, -0.5f, 0f), new Vector3(36f, 1f, 34f), GreyboxVisualCategory.Floor, false);
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(0f, 4.4f, -14.5f), "STATION 3: DYNAMIC COVER, LATERAL A/D & CAMERA TRANSFER (GDO SEC 2.1)"));
+            TriggerSpecs.Add(new GymTriggerSpec(st, GymTriggerActionType.ResetStation, o + new Vector3(-13f, 0f, -12f), 1.6f, "RESET STATION 3"));
 
-            // Chain of alternating Low & High Cover blocks with varying gaps (1.8m, 2.6m, 3.2m)
+            // 1. CONTINUOUS STEPPED COVER WALL (High 2.0m -> Low 1.0m -> Extra-Low 0.75m; zero head protrusion!)
+            AddBlock(st, "S3_SteppedCover_High", o + new Vector3(-10f, 1.0f, -7.5f), new Vector3(4.0f, 2.0f, 0.8f), GreyboxVisualCategory.CoverHigh, true);
+            AddBlock(st, "S3_SteppedCover_Low", o + new Vector3(-6f, 0.50f, -7.5f), new Vector3(4.0f, 1.0f, 0.8f), GreyboxVisualCategory.CoverLow, true);
+            AddBlock(st, "S3_SteppedCover_ExtraLow", o + new Vector3(-2f, 0.375f, -7.5f), new Vector3(4.0f, 0.75f, 0.8f), GreyboxVisualCategory.CoverLow, true);
+            CoverNodes.Add(new GymCoverNodeSpec(st, 3010, o + new Vector3(-10f, 0f, -8.2f), Vector3.back, CoverAttachmentState.HighCover, true, true, false,
+                o + new Vector3(-12f, 0f, -8.2f), o + new Vector3(-8f, 0f, -8.2f), 2.0f));
+            CoverNodes.Add(new GymCoverNodeSpec(st, 3011, o + new Vector3(-6f, 0f, -8.2f), Vector3.back, CoverAttachmentState.LowCover, true, true, true,
+                o + new Vector3(-8f, 0f, -8.2f), o + new Vector3(-4f, 0f, -8.2f), 1.0f));
+            CoverNodes.Add(new GymCoverNodeSpec(st, 3012, o + new Vector3(-2f, 0f, -8.2f), Vector3.back, CoverAttachmentState.LowCover, true, true, true,
+                o + new Vector3(-4f, 0f, -8.2f), o + new Vector3(0f, 0f, -8.2f), 0.75f));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(-6f, 2.8f, -7.5f), "STEPPED COVER (2.0m -> 1.0m -> 0.75m)\n[C] Attach | [A/D] Auto-Duck Zero Protrusion"));
+
+            // 2. LONG STRAIGHT + 90-DEGREE ANGLED COVER WALLS (Smooth A/D Lateral Movement & Left/Right Turning)
+            AddBlock(st, "S3_LongCoverWall", o + new Vector3(7.0f, 0.525f, -7.5f), new Vector3(6.0f, 1.05f, 0.8f), GreyboxVisualCategory.CoverLow, true);
+            AddBlock(st, "S3_AngledCoverWing", o + new Vector3(10.4f, 1.0f, -5.5f), new Vector3(0.8f, 2.0f, 4.8f), GreyboxVisualCategory.CoverHigh, true);
+            CoverNodes.Add(new GymCoverNodeSpec(st, 3013, o + new Vector3(7.0f, 0f, -8.2f), Vector3.back, CoverAttachmentState.LowCover, true, true, true,
+                o + new Vector3(4.0f, 0f, -8.2f), o + new Vector3(10.0f, 0f, -8.2f), 1.05f));
+            CoverNodes.Add(new GymCoverNodeSpec(st, 3014, o + new Vector3(11.1f, 0f, -5.5f), Vector3.right, CoverAttachmentState.HighCover, true, true, false,
+                o + new Vector3(11.1f, 0f, -7.9f), o + new Vector3(11.1f, 0f, -3.1f), 2.0f));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(7.5f, 2.8f, -7.5f), "LONG & ANGLED COVER\n[A/D] Left/Right Turn & Edge Inset"));
+
+            // 3. SEPARATED MULTI-DISTANCE / MULTI-ANGLE COVER BLOCKS (Camera-Directed Cover-to-Cover [Space] / [V])
             AddBlock(st, "S3_CoverLow_1", o + new Vector3(-8f, 0.55f, -2f), new Vector3(2.8f, 1.1f, 0.8f), GreyboxVisualCategory.CoverLow, true);
             AddBlock(st, "S3_CoverHigh_2", o + new Vector3(-3.4f, 1.1f, -2f), new Vector3(2.8f, 2.2f, 0.8f), GreyboxVisualCategory.CoverHigh, true);
             AddBlock(st, "S3_CoverLow_3", o + new Vector3(2.0f, 0.55f, -2f), new Vector3(2.8f, 1.1f, 0.8f), GreyboxVisualCategory.CoverLow, true);
             AddBlock(st, "S3_CoverHigh_4", o + new Vector3(8.0f, 1.1f, -2f), new Vector3(2.8f, 2.2f, 0.8f), GreyboxVisualCategory.CoverHigh, true);
+            AddBlock(st, "S3_CoverTransfer_FarLow", o + new Vector3(-2.5f, 0.50f, 2.5f), new Vector3(3.2f, 1.0f, 0.8f), GreyboxVisualCategory.CoverLow, true);
+            AddBlock(st, "S3_CoverTransfer_AngledHigh", o + new Vector3(5.0f, 1.0f, 2.5f), new Vector3(3.0f, 2.0f, 0.8f), GreyboxVisualCategory.CoverHigh, true);
 
-            CoverNodes.Add(new GymCoverNodeSpec(st, 3001, o + new Vector3(-8f, 0f, -2.7f), Vector3.back, CoverAttachmentState.LowCover, true, true, true));
-            CoverNodes.Add(new GymCoverNodeSpec(st, 3002, o + new Vector3(-3.4f, 0f, -2.7f), Vector3.back, CoverAttachmentState.HighCover, true, true, false));
-            CoverNodes.Add(new GymCoverNodeSpec(st, 3003, o + new Vector3(2.0f, 0f, -2.7f), Vector3.back, CoverAttachmentState.LowCover, true, true, true));
-            CoverNodes.Add(new GymCoverNodeSpec(st, 3004, o + new Vector3(8.0f, 0f, -2.7f), Vector3.back, CoverAttachmentState.HighCover, true, true, false));
+            CoverNodes.Add(new GymCoverNodeSpec(st, 3001, o + new Vector3(-8f, 0f, -2.7f), Vector3.back, CoverAttachmentState.LowCover, true, true, true,
+                o + new Vector3(-9.4f, 0f, -2.7f), o + new Vector3(-6.6f, 0f, -2.7f), 1.1f));
+            CoverNodes.Add(new GymCoverNodeSpec(st, 3002, o + new Vector3(-3.4f, 0f, -2.7f), Vector3.back, CoverAttachmentState.HighCover, true, true, false,
+                o + new Vector3(-4.8f, 0f, -2.7f), o + new Vector3(-2.0f, 0f, -2.7f), 2.2f));
+            CoverNodes.Add(new GymCoverNodeSpec(st, 3003, o + new Vector3(2.0f, 0f, -2.7f), Vector3.back, CoverAttachmentState.LowCover, true, true, true,
+                o + new Vector3(0.6f, 0f, -2.7f), o + new Vector3(3.4f, 0f, -2.7f), 1.1f));
+            CoverNodes.Add(new GymCoverNodeSpec(st, 3004, o + new Vector3(8.0f, 0f, -2.7f), Vector3.back, CoverAttachmentState.HighCover, true, true, false,
+                o + new Vector3(6.6f, 0f, -2.7f), o + new Vector3(9.4f, 0f, -2.7f), 2.2f));
+            CoverNodes.Add(new GymCoverNodeSpec(st, 3015, o + new Vector3(-2.5f, 0f, 1.8f), Vector3.back, CoverAttachmentState.LowCover, true, true, true,
+                o + new Vector3(-4.1f, 0f, 1.8f), o + new Vector3(-0.9f, 0f, 1.8f), 1.0f));
+            CoverNodes.Add(new GymCoverNodeSpec(st, 3016, o + new Vector3(5.0f, 0f, 1.8f), Vector3.back, CoverAttachmentState.HighCover, true, true, false,
+                o + new Vector3(3.5f, 0f, 1.8f), o + new Vector3(6.5f, 0f, 1.8f), 2.0f));
+            Signage.Add(new GymSignageSpec(st, o + new Vector3(1.0f, 3.0f, 2.5f), "CAMERA-DIRECTED COVER-TO-COVER\nAim at Next Cover + Press [Space] or [V]"));
 
             var s3Room = new RoomId(301);
-            AcousticRooms.Add(new AcousticRoomDescriptor(s3Room, AcousticEnvironmentType.Corridor, o + new Vector3(0f, 0f, 5f)));
+            AcousticRooms.Add(new AcousticRoomDescriptor(s3Room, AcousticEnvironmentType.Corridor, o + new Vector3(0f, 0f, 7f)));
             AgentSpecs.Add(new GymAgentSpec(
-                st, "S3_CorridorSentry", o + new Vector3(-6f, 0f, 6f), Vector3.right, s3Room,
-                hasPatrolLoop: true, patrolWaypointB: o + new Vector3(8f, 0f, 6f), patrolSpeed: 1.5f));
+                st, "S3_CorridorSentry", o + new Vector3(-6f, 0f, 8f), Vector3.right, s3Room,
+                hasPatrolLoop: true, patrolWaypointB: o + new Vector3(8f, 0f, 8f), patrolSpeed: 1.5f));
         }
 
         private void BuildStation4_LocationalInjuryAndFirstAid()

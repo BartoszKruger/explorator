@@ -36,7 +36,8 @@ namespace Explorator.Core.Optimization.Spatial
     }
 
     /// <summary>
-    /// Spatial record for a static or dynamic cover anchor in level geometry.
+    /// Spatial record for a static or dynamic cover segment in level geometry, supporting parametric
+    /// lateral A/D traversal ([SegmentStart, SegmentEnd]) and continuous local height sampling.
     /// </summary>
     public sealed class CoverNodeSpatialRecord : ISpatialEntry
     {
@@ -44,6 +45,10 @@ namespace Explorator.Core.Optimization.Spatial
         public CoverNodeId CoverNodeId;
         public Vector3 Position;
         public Vector3 CoverNormal;
+        public Vector3 SegmentStart;
+        public Vector3 SegmentEnd;
+        public float CoverHeightMeters;
+        public System.Func<float, float> LocalHeightSampler;
         public CoverAttachmentState CoverHeightType;
         public bool SupportsLeftLean;
         public bool SupportsRightLean;

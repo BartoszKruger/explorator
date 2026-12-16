@@ -23,6 +23,7 @@ namespace Explorator.Config
         public AISocialNetworkConfig AISocialNetwork = new AISocialNetworkConfig();
         public SituationalAwarenessUIConfig SituationalAwarenessUI = new SituationalAwarenessUIConfig();
         public PerformanceBudgetsConfig PerformanceBudgets = new PerformanceBudgetsConfig();
+        public AnimationPolishConfig AnimationPolish = AnimationPolishConfig.CreateDefault();
 
         /// <summary>
         /// Builds a typed <see cref="DomainPoolSizing"/> snapshot from the active config.
@@ -83,6 +84,7 @@ namespace Explorator.Config
         public float CrouchingSlowSpeed;
         public float CrouchingWalkSpeed;
         public float ProneCrawlSpeed;
+        public float ProneStanceTransitionDurationSec;
         public float StealthMinSpeed;
         public float StealthMaxSpeed;
         public float StanceTransitionDurationSeconds;
@@ -104,17 +106,27 @@ namespace Explorator.Config
         public float CapsuleRadius;
         public float CapsuleHeight;
         public float CapsuleCrouchHeight;
+        public float ProneCapsuleHeight;
+        public float ProneCapsuleCenterY;
         public float CapsuleSkinWidth;
         public int MaxCollisionSlideIterations;
         public float MaxStepOffsetMeters;
         public float MaxSlopeAngleDegrees;
 
-        // Cover, adjacent cover-to-cover transitions, and leaning
+        // Cover, dynamic height matching, lateral traversal, camera-directed cover-to-cover, and leaning
         public float CoverAttachMaxDistance;
         public float CoverSnapDurationSeconds;
         public float CoverTransitionMaxDistance;
         public float CoverTransitionDurationSeconds;
         public float CoverProbeRadius;
+        public float HighCoverMinHeight;
+        public float CoverHeadSafetyMargin;
+        public float CoverEdgeSafeInset;
+        public float CoverLateralMoveSpeed;
+        public float MaxCoverToCoverRange;
+        public float CoverToCoverAimConeDeg;
+        public float CoverToCoverMoveSpeed;
+        public float CoverToCoverNoiseRadius;
         public float LeanHorizontalOffset;
         public float LeanVerticalOffset;
         public float LeanTransitionDurationSeconds;
@@ -204,6 +216,13 @@ namespace Explorator.Config
         public float OtsCameraDistance;
         public float OtsCameraHeight;
         public float OtsCrouchHeightOffset;
+        public float OtsProneCameraHeightOffset;
+        public float OtsProneMinFloorClearance;
+        public float OtsOverheadPipePivotDropOffset;
+        public float OtsOverheadPipeCameraDistance;
+        public float OtsOverheadPipeSideOffset;
+        public float OtsOverheadPipeMaxCeilingMargin;
+        public float OtsPipeCameraTransitionDurationSec;
         public float OtsLeanCameraOffsetMultiplier;
 
         // Spring-arm wall-collision avoidance & near-clip safety
@@ -219,6 +238,7 @@ namespace Explorator.Config
         public float ManualTagReticleConeDegrees;
         public float ReticleSpreadIdlePixels;
         public float ReticleSpreadCrouchPixels;
+        public float ReticleSpreadPronePixels;
         public float ReticleSpreadWalkPixels;
         public float ReticleSpreadSprintPixels;
         public float ReticleSpreadAirbornePixels;
@@ -239,6 +259,8 @@ namespace Explorator.Config
         public float CrouchingSlowNoiseRadius;
         public float CrouchingWalkNoiseRadius;
         public float ProneCrawlNoiseRadius;
+        public float ProneNoiseRadiusMin;
+        public float ProneNoiseRadiusMax;
         public float StealthMinNoiseRadius;
         public float StealthMaxNoiseRadius;
         public float TraversalActionNoiseRadius;
@@ -340,6 +362,11 @@ namespace Explorator.Config
         public bool LowerLimbIncapacitatedBlocksVerticalTraversal;
         public bool LowerLimbIncapacitatedBlocksCoopBoost;
 
+        // Prone crawl injury modifiers (GDO Section 3: legs still allow crawling behind cover; arms slow & roughen crawl)
+        public float InjuredLegProneSpeedMultiplier;
+        public float InjuredArmProneSpeedMultiplier;
+        public float InjuredArmProneNoiseMultiplier;
+
         // Bleeding & Combat First Aid recovery (GDO Sections 3 & 6)
         public float BleedingTrailDropIntervalSeconds;
         public float BloodStainLifetimeSeconds;
@@ -408,6 +435,11 @@ namespace Explorator.Config
         public float TagAcquisitionHoldSeconds;
         public int MaxSimultaneousTaggedTargets;
         public float TaggedFovConeUpdateIntervalSeconds;
+
+        // Transient Direct Line-of-Sight Minimap Projection (untagged enemies in clear direct sight)
+        public float DirectSightMinimapMaxRange;
+        public float DirectSightMinimapHalfAngleDeg;
+        public float DirectSightLoSUpdateIntervalSec;
     }
 
     [Serializable]
@@ -448,5 +480,74 @@ namespace Explorator.Config
 
         // Hot-reload polling cadence
         public float ConfigFilePollIntervalSeconds;
+    }
+
+    /// <summary>
+    /// Externalized pose-blending, second-order spring-damper, IK weight-ramping, and secondary-motion parameters
+    /// for articulated Player 1, Player 2, and AI Guard procedural animation (zero hardcoded magic numbers).
+    /// </summary>
+    [Serializable]
+    public sealed class AnimationPolishConfig
+    {
+        // Multi-state crossfade blend durations (seconds)
+        public float DefaultStateBlendDurationSec;
+        public float StanceTransitionBlendDurationSec;
+        public float TraversalEntryBlendDurationSec;
+        public float CoverEntryBlendDurationSec;
+        public float FirstAidBlendDurationSec;
+
+        // Second-order critically damped spring-damper stiffness & damping coefficients
+        public float PelvisHeightSpringStiffness;
+        public float PelvisHeightSpringDamping;
+        public float TorsoLeanSpringStiffness;
+        public float TorsoLeanSpringDamping;
+        public float HeadLookSpringStiffness;
+        public float HeadLookSpringDamping;
+        public float WeaponAimSpringStiffness;
+        public float WeaponAimSpringDamping;
+        public float CoverPivotSpringStiffness;
+        public float CoverPivotSpringDamping;
+
+        // Smooth Hand & Foot IK weight ramping durations (seconds)
+        public float IkBlendInDurationSec;
+        public float IkBlendOutDurationSec;
+
+        // Secondary motion, jump/land shock absorption, sharp-turn banking & ledge catch damping
+        public float LandingCompressionScale;
+        public float LandingCompressionRecoverySpeed;
+        public float TurnBankLeanScale;
+        public float IdleBreathingAmplitude;
+        public float LedgeCatchSwingAmplitude;
+        public float LedgeCatchSwingDamping;
+
+        public static AnimationPolishConfig CreateDefault()
+        {
+            return new AnimationPolishConfig
+            {
+                DefaultStateBlendDurationSec = 0.16f,
+                StanceTransitionBlendDurationSec = 0.26f,
+                TraversalEntryBlendDurationSec = 0.14f,
+                CoverEntryBlendDurationSec = 0.18f,
+                FirstAidBlendDurationSec = 0.24f,
+                PelvisHeightSpringStiffness = 180.0f,
+                PelvisHeightSpringDamping = 26.0f,
+                TorsoLeanSpringStiffness = 140.0f,
+                TorsoLeanSpringDamping = 22.0f,
+                HeadLookSpringStiffness = 160.0f,
+                HeadLookSpringDamping = 24.0f,
+                WeaponAimSpringStiffness = 210.0f,
+                WeaponAimSpringDamping = 28.0f,
+                CoverPivotSpringStiffness = 150.0f,
+                CoverPivotSpringDamping = 23.0f,
+                IkBlendInDurationSec = 0.11f,
+                IkBlendOutDurationSec = 0.13f,
+                LandingCompressionScale = 0.22f,
+                LandingCompressionRecoverySpeed = 5.2f,
+                TurnBankLeanScale = 16.0f,
+                IdleBreathingAmplitude = 1.6f,
+                LedgeCatchSwingAmplitude = 14.0f,
+                LedgeCatchSwingDamping = 6.5f
+            };
+        }
     }
 }

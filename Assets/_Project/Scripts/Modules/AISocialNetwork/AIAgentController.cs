@@ -31,6 +31,7 @@ namespace Explorator.Modules.AISocialNetwork
         private readonly Action<SimEntityId, NeutralizationMethod, Vector3, RoomId, float> _onNeutralizationCompleted;
         private readonly Action<SimEntityId, SimEntityId, double> _onDiscoveredUnconsciousAlly;
         private readonly Func<Vector3[], int> _playerPositionsProvider;
+        private Func<Vector3[], int> _playerVisualTargetsProvider;
 
         private readonly List<BodySpatialRecord> _bodyQueryScratch = new List<BodySpatialRecord>(8);
         private readonly List<PooledBloodStainMarker> _bloodQueryScratch = new List<PooledBloodStainMarker>(16);
@@ -39,6 +40,7 @@ namespace Explorator.Modules.AISocialNetwork
 
         private BodySpatialRecord _ownBodyRecord;
         private float _unconsciousRemainingSeconds;
+        private float _reviveAllyAnimTimer;
         private float _suspicionGauge;
 
         public SimEntityId AgentId { get; }
@@ -55,6 +57,7 @@ namespace Explorator.Modules.AISocialNetwork
         public float HearingSensitivityMultiplier { get; set; } = 1f;
         public bool IsActiveForScheduling => VitalState != AgentVitalState.Deceased;
         public IBlackboard LocalBlackboard { get; }
+        public bool IsRevivingUnconsciousAlly => _reviveAllyAnimTimer > 0f;
 
         public int VisionLosRaycastCount { get; private set; }
 
@@ -123,6 +126,15 @@ namespace Explorator.Modules.AISocialNetwork
             RadioLinkState = newState;
         }
 
+        /// <summary>
+        /// Sets an optional stance-aware visual target provider (returning head/torso target points adjusted
+        /// for Standing, Crouching, and Prone heights so low barriers accurately conceal prone operatives).
+        /// </summary>
+        public void SetPlayerVisualTargetsProvider(Func<Vector3[], int> provider)
+        {
+            _playerVisualTargetsProvider = provider;
+        }
+
         public void OnTimeSlicedTick(float accumulatedDeltaTime, UpdateLodTier assignedTier)
         {
             if (accumulatedDeltaTime <= 0f || VitalState == AgentVitalState.Deceased)
@@ -131,6 +143,10 @@ namespace Explorator.Modules.AISocialNetwork
             }
 
             double now = _authority != null ? _authority.AuthoritativeTime : 0.0;
+            if (_reviveAllyAnimTimer > 0f)
+            {
+                _reviveAllyAnimTimer = Mathf.Max(0f, _reviveAllyAnimTimer - accumulatedDeltaTime);
+            }
 
             // Non-Lethal temporary unconsciousness timer (GDO Section 4.2)
             if (VitalState == AgentVitalState.Unconscious)
@@ -402,12 +418,17 @@ namespace Explorator.Modules.AISocialNetwork
             Vector3 eyePos = WorldPosition + Vector3.up * 1.6f;
 
             // 1. Check active player visibility (cone math strictly BEFORE LOS raycast)
-            if (_playerPositionsProvider != null)
+            // Uses stance-adjusted visual target points when available so Prone operatives behind low cover stay concealed!
+            Func<Vector3[], int> activeProvider = _playerVisualTargetsProvider ?? _playerPositionsProvider;
+            bool positionsAreVisualTargets = _playerVisualTargetsProvider != null;
+            if (activeProvider != null)
             {
-                int playerCount = _playerPositionsProvider(_playerPosScratch);
+                int playerCount = activeProvider(_playerPosScratch);
                 for (int i = 0; i < playerCount; i++)
                 {
-                    Vector3 targetPos = _playerPosScratch[i] + Vector3.up * 1.2f;
+                    Vector3 targetPos = positionsAreVisualTargets
+                        ? _playerPosScratch[i]
+                        : _playerPosScratch[i] + Vector3.up * 1.2f;
                     bool inPrimary = AIVisionConeEvaluator.IsPointInsideCone(eyePos, ForwardDirection, targetPos, cfg.BaseVisionRangeMeters, cfg.BaseVisionHalfAngleDegrees);
                     bool inPeripheral = !inPrimary && AIVisionConeEvaluator.IsPointInsideCone(eyePos, ForwardDirection, targetPos, cfg.PeripheralVisionRangeMeters, cfg.PeripheralVisionHalfAngleDegrees);
 
@@ -475,6 +496,7 @@ namespace Explorator.Modules.AISocialNetwork
                 if (body.VitalState == AgentVitalState.Unconscious)
                 {
                     // GDO Section 4.2: Discovering an unconscious guard wakes them up & triggers immediate alarm!
+                    _reviveAllyAnimTimer = 1.8f;
                     _onDiscoveredUnconsciousAlly?.Invoke(AgentId, body.EntityId, now);
                 }
             }

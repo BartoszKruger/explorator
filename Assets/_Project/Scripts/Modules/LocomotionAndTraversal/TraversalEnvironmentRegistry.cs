@@ -12,7 +12,7 @@ namespace Explorator.Modules.LocomotionAndTraversal
     /// Performs deterministic multi-step collide-and-slide resolution and overlap depenetration
     /// so high-speed movement, diagonal strafing, air-steering, cover peeking, and traversal never clip walls.
     /// </summary>
-    public sealed class UnityPhysicsTraversalProbeBackend : ILedgeObstacleProbeBackend
+    public sealed class UnityPhysicsTraversalProbeBackend : ILedgeObstacleProbeBackend, IOverheadClearanceProbeBackend, ICoverHeightProbeBackend
     {
         private readonly int _geometryLayerMask;
         private readonly RaycastHit[] _hitScratch = new RaycastHit[8];
@@ -49,8 +49,12 @@ namespace Explorator.Modules.LocomotionAndTraversal
             return hits == 0;
         }
 
+        private const float MinWalkableGroundNormalY = 0.65f;
+        private const float FootSupportSphereRadius = 0.24f;
+
         public bool CheckGround(Vector3 origin, float maxDistance, out Vector3 groundPoint, out Vector3 groundNormal, out SurfaceAcousticType surfaceType)
         {
+            // Stage 1: Center raycast for crisp planar ground snapping (skips self collider & triggers)
             int hits = Physics.RaycastNonAlloc(
                 origin,
                 Vector3.down,
@@ -59,19 +63,30 @@ namespace Explorator.Modules.LocomotionAndTraversal
                 _geometryLayerMask,
                 QueryTriggerInteraction.Ignore);
 
-            if (hits > 0)
+            if (TrySelectClosestWalkableHit(hits, origin.y, out RaycastHit centerHit))
             {
-                RaycastHit closest = _hitScratch[0];
-                for (int i = 1; i < hits; i++)
-                {
-                    if (_hitScratch[i].distance < closest.distance)
-                    {
-                        closest = _hitScratch[i];
-                    }
-                }
+                groundPoint = centerHit.point;
+                groundNormal = centerHit.normal;
+                surfaceType = SurfaceAcousticType.Default;
+                return true;
+            }
 
-                groundPoint = closest.point;
-                groundNormal = closest.normal;
+            // Stage 2: Downward foot-support SphereCast (radius slightly smaller than capsuleRadius)
+            // Prevents center-ray blindness when standing near block lips while still rejecting steep unwalkable edges
+            Vector3 sphereOrigin = origin + Vector3.up * FootSupportSphereRadius;
+            int sphereHits = Physics.SphereCastNonAlloc(
+                sphereOrigin,
+                FootSupportSphereRadius,
+                Vector3.down,
+                _hitScratch,
+                maxDistance,
+                _geometryLayerMask,
+                QueryTriggerInteraction.Ignore);
+
+            if (TrySelectClosestWalkableHit(sphereHits, origin.y, out RaycastHit supportHit))
+            {
+                groundPoint = new Vector3(origin.x, Mathf.Min(supportHit.point.y, origin.y), origin.z);
+                groundNormal = supportHit.normal;
                 surfaceType = SurfaceAcousticType.Default;
                 return true;
             }
@@ -80,6 +95,42 @@ namespace Explorator.Modules.LocomotionAndTraversal
             groundNormal = Vector3.up;
             surfaceType = SurfaceAcousticType.Default;
             return false;
+        }
+
+        private bool TrySelectClosestWalkableHit(int hitCount, float maxAllowedY, out RaycastHit bestHit)
+        {
+            bestHit = default;
+            float bestDist = float.MaxValue;
+            bool found = false;
+
+            for (int i = 0; i < hitCount; i++)
+            {
+                RaycastHit candidate = _hitScratch[i];
+                Collider col = candidate.collider;
+                if (col != null && (col == _depenetrationCollider || col.isTrigger))
+                {
+                    continue;
+                }
+
+                if (candidate.normal.y < MinWalkableGroundNormalY)
+                {
+                    continue;
+                }
+
+                if (candidate.point.y > maxAllowedY + 0.05f)
+                {
+                    continue;
+                }
+
+                if (candidate.distance < bestDist)
+                {
+                    bestDist = candidate.distance;
+                    bestHit = candidate;
+                    found = true;
+                }
+            }
+
+            return found;
         }
 
         public bool ValidateGeometrySurface(Vector3 origin, Vector3 direction, float maxDistance, out Vector3 hitPoint, out Vector3 hitNormal)
@@ -316,12 +367,118 @@ namespace Explorator.Modules.LocomotionAndTraversal
             return true;
         }
 
+        private static void ComputeEffectiveCapsuleDimensions(float requestedRadius, float requestedHeight, out float radius, out float height)
+        {
+            height = Mathf.Max(0.36f, requestedHeight);
+            float maxRadiusForHeight = Mathf.Max(0.15f, (height - 0.04f) * 0.5f);
+            radius = Mathf.Clamp(requestedRadius, 0.15f, maxRadiusForHeight);
+            if (height < radius * 2f + 0.02f)
+            {
+                height = radius * 2f + 0.02f;
+            }
+        }
+
+        public bool TrySampleCoverTopY(
+            Vector3 coverStandPosition,
+            Vector3 coverNormal,
+            float maxProbeHeight,
+            out float coverTopY)
+        {
+            coverTopY = coverStandPosition.y;
+            Vector3 flatN = new Vector3(coverNormal.x, 0f, coverNormal.z);
+            if (flatN.sqrMagnitude <= 0.0001f)
+            {
+                return false;
+            }
+            flatN.Normalize();
+
+            // Probe directly into the solid cover block face in front of the operative (-flatN) from above
+            float probeTopOffset = Mathf.Max(2.5f, maxProbeHeight);
+            Vector3 probeOrigin = new Vector3(
+                coverStandPosition.x - flatN.x * 0.50f,
+                coverStandPosition.y + probeTopOffset,
+                coverStandPosition.z - flatN.z * 0.50f);
+
+            int hits = Physics.RaycastNonAlloc(
+                probeOrigin,
+                Vector3.down,
+                _hitScratch,
+                probeTopOffset + 0.2f,
+                _geometryLayerMask,
+                QueryTriggerInteraction.Ignore);
+
+            float bestTopY = float.MinValue;
+            bool found = false;
+            for (int i = 0; i < hits; i++)
+            {
+                RaycastHit h = _hitScratch[i];
+                Collider c = h.collider;
+                if (c != null && (c == _depenetrationCollider || c.isTrigger))
+                {
+                    continue;
+                }
+
+                if (h.normal.y < 0.65f)
+                {
+                    continue;
+                }
+
+                float localH = h.point.y - coverStandPosition.y;
+                if (localH >= 0.40f && localH <= probeTopOffset && h.point.y > bestTopY)
+                {
+                    bestTopY = h.point.y;
+                    found = true;
+                }
+            }
+
+            if (found)
+            {
+                coverTopY = bestTopY;
+            }
+            return found;
+        }
+
+        public bool CheckOverheadClearance(Vector3 feetPosition, float capsuleRadius, float targetHeight, float skinWidth)
+        {
+            ComputeEffectiveCapsuleDimensions(capsuleRadius, targetHeight, out float radius, out float height);
+            float checkRadius = Mathf.Max(0.12f, radius - Mathf.Clamp(skinWidth, 0.005f, radius * 0.25f));
+            if (!IsCapsuleSpaceClear(feetPosition, checkRadius, height))
+            {
+                return false;
+            }
+
+            // Secondary upward sphere-cast guarantees thin ceilings / beams directly overhead are never missed
+            float startY = checkRadius + 0.05f;
+            float castDistance = Mathf.Max(0f, (height - checkRadius) - startY);
+            if (castDistance > 0.02f)
+            {
+                int hits = Physics.SphereCastNonAlloc(
+                    feetPosition + Vector3.up * startY,
+                    checkRadius,
+                    Vector3.up,
+                    _hitScratch,
+                    castDistance,
+                    _geometryLayerMask,
+                    QueryTriggerInteraction.Ignore);
+
+                for (int i = 0; i < hits; i++)
+                {
+                    Collider c = _hitScratch[i].collider;
+                    if (c != null && c != _depenetrationCollider && !c.isTrigger)
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
         private bool IsCapsuleSpaceClear(Vector3 feetPosition, float radius, float height)
         {
-            float r = Mathf.Max(0.1f, radius);
-            float h = Mathf.Max(r * 2f + 0.05f, height);
+            ComputeEffectiveCapsuleDimensions(radius, height, out float r, out float h);
             Vector3 bottom = feetPosition + Vector3.up * (r + 0.04f);
-            Vector3 top = feetPosition + Vector3.up * (h - r);
+            Vector3 top = feetPosition + Vector3.up * Mathf.Max(r + 0.05f, h - r);
 
             int count = Physics.OverlapCapsuleNonAlloc(
                 bottom,
@@ -353,8 +510,7 @@ namespace Explorator.Modules.LocomotionAndTraversal
             int maxIterations,
             float maxSlopeAngleDegrees)
         {
-            float radius = Mathf.Max(0.15f, capsuleRadius);
-            float height = Mathf.Max(radius * 2f + 0.05f, capsuleHeight);
+            ComputeEffectiveCapsuleDimensions(capsuleRadius, capsuleHeight, out float radius, out float height);
             float skin = Mathf.Clamp(skinWidth, 0.005f, radius * 0.25f);
             float castRadius = Mathf.Max(0.05f, radius - skin);
             float minWalkableY = Mathf.Cos(Mathf.Clamp(maxSlopeAngleDegrees, 5f, 85f) * (Mathf.PI / 180f));
@@ -493,7 +649,7 @@ namespace Explorator.Modules.LocomotionAndTraversal
                 }
                 else
                 {
-                    // Steep wall or obstacle: slide cleanly along horizontal wall plane so player never climbs vertical walls
+                    // Steep wall or sharp block corner edge
                     hitWall = true;
                     Vector3 flatWallNormal = new Vector3(n.x, 0f, n.z);
                     if (flatWallNormal.sqrMagnitude > 0.0001f)
@@ -506,11 +662,24 @@ namespace Explorator.Modules.LocomotionAndTraversal
                     }
 
                     lastWallNormal = flatWallNormal;
-                    remaining = Vector3.ProjectOnPlane(leftover, flatWallNormal);
-                    float vn = Vector3.Dot(vel, flatWallNormal);
-                    if (vn < 0f)
+
+                    // When falling onto an unwalkable steep corner/edge bevel (0.05 < n.y < minWalkableY),
+                    // slide along the true 3D edge normal and impart outward slide-off velocity so the capsule
+                    // never wedges motionless on a 90-degree block corner in Airborne/Falling!
+                    if (vel.y < -0.05f && n.y > 0.05f)
                     {
-                        vel -= flatWallNormal * vn;
+                        remaining = Vector3.ProjectOnPlane(leftover, n);
+                        vel = Vector3.ProjectOnPlane(vel, n) + flatWallNormal * 2.4f;
+                        pos += flatWallNormal * 0.02f;
+                    }
+                    else
+                    {
+                        remaining = Vector3.ProjectOnPlane(leftover, flatWallNormal);
+                        float vn = Vector3.Dot(vel, flatWallNormal);
+                        if (vn < 0f)
+                        {
+                            vel -= flatWallNormal * vn;
+                        }
                     }
                 }
             }
@@ -535,8 +704,7 @@ namespace Explorator.Modules.LocomotionAndTraversal
             float capsuleHeight,
             float skinWidth)
         {
-            float radius = Mathf.Max(0.15f, capsuleRadius);
-            float height = Mathf.Max(radius * 2f + 0.05f, capsuleHeight);
+            ComputeEffectiveCapsuleDimensions(capsuleRadius, capsuleHeight, out float radius, out float height);
             float skin = Mathf.Clamp(skinWidth, 0.005f, radius * 0.25f);
             float overlapRadius = Mathf.Max(0.12f, radius - skin * 0.5f);
             Vector3 pos = candidatePosition;
@@ -545,7 +713,7 @@ namespace Explorator.Modules.LocomotionAndTraversal
             {
                 // Keep bottom sphere slightly above supporting floor/wall-top collider so standing flush never causes sideways ejection!
                 Vector3 bottom = pos + Vector3.up * (radius + skin * 1.5f);
-                Vector3 top = pos + Vector3.up * (height - radius);
+                Vector3 top = pos + Vector3.up * Mathf.Max(radius + skin * 1.6f, height - radius);
 
                 int overlapCount = Physics.OverlapCapsuleNonAlloc(
                     bottom,

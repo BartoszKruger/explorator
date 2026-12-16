@@ -29,10 +29,38 @@ namespace Explorator.MechanicGym
         private sealed class UnityTagLosValidator : ITagLineOfSightValidator
         {
             private readonly int _mask;
-            public UnityTagLosValidator(int mask) { _mask = mask & ~(1 << 2); }
+            private readonly RaycastHit[] _hitScratch = new RaycastHit[4];
+
+            public UnityTagLosValidator(int mask)
+            {
+                _mask = mask & ~(1 << 2);
+            }
+
             public bool CanVisuallySpotTarget(Vector3 viewerEyePosition, Vector3 targetPosition)
             {
-                return !Physics.Linecast(viewerEyePosition, targetPosition + Vector3.up * 1.4f, _mask, QueryTriggerInteraction.Ignore);
+                // Multi-anchor zero-allocation solid-geometry LoS check (head + upper torso; NEVER sees through walls)
+                return IsRayUnobstructed(viewerEyePosition, targetPosition + Vector3.up * 1.55f)
+                    || IsRayUnobstructed(viewerEyePosition, targetPosition + Vector3.up * 1.15f);
+            }
+
+            private bool IsRayUnobstructed(Vector3 origin, Vector3 targetAnchor)
+            {
+                Vector3 delta = targetAnchor - origin;
+                float dist = delta.magnitude;
+                if (dist <= 0.05f)
+                {
+                    return true;
+                }
+
+                int hits = Physics.RaycastNonAlloc(
+                    origin,
+                    delta / dist,
+                    _hitScratch,
+                    dist,
+                    _mask,
+                    QueryTriggerInteraction.Ignore);
+
+                return hits == 0;
             }
         }
 
@@ -84,9 +112,12 @@ namespace Explorator.MechanicGym
 
         public MechanicGymSimulationController Simulation { get; private set; }
         public OtsThirdPersonCameraRig CameraRig { get; private set; }
+        public Camera MainCamera => _mainCamera;
         public CenterAimRayResult LatestCenterAimRay { get; private set; }
         public GymStationId ActiveStation => _activeStation;
         public bool IsCursorLocked => _isCursorLocked;
+        public TacticalPlayerRig ActiveControlledPlayer => Simulation != null ? Simulation.ActiveControlledPlayer : null;
+        public PlayerSlotId ActiveControlledPlayerSlot => Simulation != null ? Simulation.ActiveControlledPlayerSlot : PlayerSlotId.Player1;
 
         private void Awake()
         {
@@ -98,7 +129,9 @@ namespace Explorator.MechanicGym
 
             bool hasLatestGauntlet = existingStaticObj != null
                 && GameObject.Find("Gauntlet_S2_SquareBlock") != null
-                && GameObject.Find("Bridge_Hub_To_S1") != null;
+                && GameObject.Find("Bridge_Hub_To_S1") != null
+                && GameObject.Find("S1_ProneUnderpass_Beam") != null
+                && GameObject.Find("S3_SteppedCover_ExtraLow") != null;
             if (existingStaticObj == null || !hasLatestGauntlet)
             {
                 if (existingStaticObj != null)
@@ -117,7 +150,6 @@ namespace Explorator.MechanicGym
                 transform,
                 addSelfDepenetrationCollider: true,
                 out _player1DepenetrationCollider);
-            _player1Animator = new HumanoidProceduralAnimator(_player1Rig);
 
             int solidMask = _worldGeometryMask.value & ~(1 << 2);
             var physicsOcclusion = new UnityPhysicsOcclusionBackend(solidMask);
@@ -132,6 +164,8 @@ namespace Explorator.MechanicGym
                 customVisionBackend: physicsVision,
                 customTagLosValidator: physicsTagLos,
                 customTraversalProbeBackend: physicsTraversal);
+
+            _player1Animator = new HumanoidProceduralAnimator(_player1Rig, Simulation.Context.ConfigProvider);
 
             var cameraCollision = new UnityPhysicsOtsCameraCollisionBackend(solidMask);
             CameraRig = new OtsThirdPersonCameraRig(Simulation.Context.ConfigProvider, cameraCollision, initialYawDegrees: 0f, initialPitchDegrees: 10f);
@@ -196,7 +230,17 @@ namespace Explorator.MechanicGym
             _queuedDropTraversal = false;
             _queuedFirstAidToggle = false;
 
-            Simulation.TickGym(Time.fixedDeltaTime, in p1Input);
+            Simulation.TickGymForActivePlayer(Time.fixedDeltaTime, in p1Input);
+
+            // Sync local desired stance back to authoritative HSM stance (reflects Sprint/Jump auto-rise or overhead ceiling blocks!)
+            TacticalPlayerRig postTickActive = ActiveControlledPlayer;
+            if (postTickActive != null
+                && (postTickActive.HsmController.CurrentRootState == CharacterRootState.Grounded
+                    || postTickActive.HsmController.CurrentRootState == CharacterRootState.Cover))
+            {
+                _desiredStance = postTickActive.HsmController.CurrentStance;
+            }
+
             CheckProximityTriggers();
         }
 
@@ -245,13 +289,14 @@ namespace Explorator.MechanicGym
                 Gizmos.DrawLine(ray.Origin + Vector3.up * 0.5f, ray.Target + Vector3.up * 0.5f);
             }
 
-            // Draw active movement noise ring for Player 1
-            if (Simulation.Player1 != null && Simulation.Player1.HsmController.LastEmittedNoiseRadius > 0.05f)
+            // Draw active movement noise ring for currently controlled operative
+            TacticalPlayerRig activePlayer = ActiveControlledPlayer;
+            if (activePlayer != null && activePlayer.HsmController.LastEmittedNoiseRadius > 0.05f)
             {
                 Gizmos.color = new Color(1f, 0.45f, 0.1f, 0.9f);
                 DrawWireCircleXZ(
-                    Simulation.Player1.HsmController.Position + Vector3.up * 0.06f,
-                    Simulation.Player1.HsmController.LastEmittedNoiseRadius,
+                    activePlayer.HsmController.Position + Vector3.up * 0.06f,
+                    activePlayer.HsmController.LastEmittedNoiseRadius,
                     32);
             }
 
@@ -296,7 +341,7 @@ namespace Explorator.MechanicGym
             Keyboard kb = Keyboard.current;
             Mouse mouse = Mouse.current;
 
-            if (kb != null && (kb.escapeKey.wasPressedThisFrame || kb.tabKey.wasPressedThisFrame))
+            if (kb != null && kb.escapeKey.wasPressedThisFrame)
             {
                 SetCursorLocked(!_isCursorLocked);
             }
@@ -334,6 +379,8 @@ namespace Explorator.MechanicGym
 
 #if ENABLE_INPUT_SYSTEM
             Keyboard kb = Keyboard.current;
+            Mouse mouse = Mouse.current;
+            TacticalPlayerRig activePlayer = ActiveControlledPlayer;
             if (kb != null)
             {
                 if (kb.wKey.isPressed) move.y += 1f;
@@ -351,8 +398,52 @@ namespace Explorator.MechanicGym
                 if (kb.cKey.wasPressedThisFrame) _queuedCoverToggle = true;
                 if (kb.vKey.wasPressedThisFrame) _queuedCoverTransition = true;
                 if (kb.eKey.wasPressedThisFrame) _queuedTraversalInteract = true;
-                if (kb.xKey.wasPressedThisFrame) _queuedDropTraversal = true;
-                if (kb.hKey.wasPressedThisFrame) _queuedFirstAidToggle = true;
+
+                // [X] Dedicated conflict-free Prone / Low Crawl Toggle (strictly grounded or behind low cover; disallowed on pipes/ledges)
+                if (kb.xKey.wasPressedThisFrame && activePlayer != null)
+                {
+                    bool isTraversing = activePlayer.HsmController.CurrentRootState == CharacterRootState.Traversal
+                        || activePlayer.TraversalController.IsAttachedToPipe
+                        || activePlayer.TraversalController.IsHangingOnLedge;
+                    bool isAirborne = activePlayer.HsmController.CurrentRootState == CharacterRootState.Airborne;
+                    if (!isTraversing && !isAirborne)
+                    {
+                        _desiredStance = _desiredStance == MovementStance.Prone
+                            ? MovementStance.Crouching
+                            : MovementStance.Prone;
+                    }
+                }
+
+                // [F] Combat First Aid behind cover (Solo) OR 2P Co-op Medical Support when assisting injured partner
+                if (kb.fKey.wasPressedThisFrame)
+                {
+                    if (!Simulation.TryTriggerCoopMedicalAssistFromActivePlayer())
+                    {
+                        _queuedFirstAidToggle = true;
+                    }
+                }
+
+                // [Tab] Switch active local camera & input control between Player 1 and Player 2 in 2-Player Co-op
+                if (kb.tabKey.wasPressedThisFrame)
+                {
+                    if (Simulation.ToggleActiveControlledPlayer())
+                    {
+                        activePlayer = ActiveControlledPlayer;
+                        if (activePlayer != null)
+                        {
+                            _desiredStance = activePlayer.HsmController.CurrentStance;
+                            CameraRig?.SetYawPitch(
+                                activePlayer.HsmController.AimYawDegrees,
+                                activePlayer.HsmController.AimPitchDegrees);
+                        }
+                    }
+                }
+
+                // [B] 2P Co-op Vertical Boost at designated high Co-op wall/ledge
+                if (kb.bKey.wasPressedThisFrame)
+                {
+                    Simulation.TryTriggerCoopBoostFromActivePlayer();
+                }
 
                 ctrlHeld = kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed;
                 bool ctrlDown = kb.leftCtrlKey.wasPressedThisFrame || kb.rightCtrlKey.wasPressedThisFrame;
@@ -361,12 +452,12 @@ namespace Explorator.MechanicGym
 
                 if (ctrlDown)
                 {
-                    bool onPipeOrLedge = Simulation.Player1 != null
-                        && (Simulation.Player1.TraversalController.IsAttachedToPipe
-                            || Simulation.Player1.TraversalController.IsHangingOnLedge);
-                    bool nearElevatedEdge = Simulation.Player1 != null
-                        && Simulation.Player1.HsmController.IsGrounded
-                        && Simulation.Player1.HsmController.Position.y >= 0.85f;
+                    bool onPipeOrLedge = activePlayer != null
+                        && (activePlayer.TraversalController.IsAttachedToPipe
+                            || activePlayer.TraversalController.IsHangingOnLedge);
+                    bool nearElevatedEdge = activePlayer != null
+                        && activePlayer.HsmController.IsGrounded
+                        && activePlayer.HsmController.Position.y >= 0.85f;
                     if (onPipeOrLedge || nearElevatedEdge)
                     {
                         // Control while on a pipe/ledge or elevated roof edge drives descent without toggling crouch
@@ -382,7 +473,7 @@ namespace Explorator.MechanicGym
 
                 if (kb.qKey.isPressed) lean = LeanDirection.Left;
                 else if (kb.zKey.isPressed) lean = LeanDirection.Right;
-                else if (kb.rKey.isPressed && Simulation.Player1 != null && Simulation.Player1.HsmController.IsInSafeCover) lean = LeanDirection.Up;
+                else if (kb.rKey.isPressed && activePlayer != null && activePlayer.HsmController.IsInSafeCover) lean = LeanDirection.Up;
 
                 // Optional arrow-key fallback yaw for accessibility
                 if (CameraRig != null)
@@ -426,10 +517,15 @@ namespace Explorator.MechanicGym
                 if (kb.leftBracketKey.wasPressedThisFrame) Simulation.SetDebugTimeScale(Mathf.Max(1f, Simulation.DebugTimeScale * 0.5f));
                 if (kb.rightBracketKey.wasPressedThisFrame) Simulation.SetDebugTimeScale(Mathf.Min(10f, Simulation.DebugTimeScale * 2f));
 
-                // Center-screen reticle aligned Manual Target Tagging (T) & Takedown tests (K / L)
+                // Center-screen reticle aligned Manual Target Tagging (T / MMB) & Takedown tests (K / L)
                 if (kb.tKey.wasPressedThisFrame) TryTagTargetUnderCenterReticle();
                 if (kb.kKey.wasPressedThisFrame) TryNeutralizeNearestEnemy(NeutralizationMethod.NonLethal);
                 if (kb.lKey.wasPressedThisFrame) TryNeutralizeNearestEnemy(NeutralizationMethod.Lethal);
+            }
+
+            if (mouse != null && mouse.middleButton.wasPressedThisFrame)
+            {
+                TryTagTargetUnderCenterReticle();
             }
 #endif
 
@@ -453,13 +549,14 @@ namespace Explorator.MechanicGym
         /// </summary>
         private void TryTagTargetUnderCenterReticle()
         {
-            if (Simulation.Player1 == null || CameraRig == null) return;
+            TacticalPlayerRig activePlayer = ActiveControlledPlayer;
+            if (activePlayer == null || CameraRig == null) return;
 
             OtsCameraAndReticleConfig camCfg = Simulation.Context.ConfigProvider.Current.OtsCameraAndReticle;
             float maxTagRange = Simulation.Context.ConfigProvider.Current.SituationalAwarenessUI.MaxTagRangeMeters;
             float cosCone = Mathf.Cos(camCfg.ManualTagReticleConeDegrees * (Mathf.PI / 180f));
 
-            Vector3 eyePos = Simulation.Player1.HsmController.Position + Vector3.up * 1.6f;
+            Vector3 eyePos = activePlayer.HsmController.VisualPerceptionTargetPosition;
             Vector3 rayOrigin = CameraRig.CameraPosition;
             Vector3 rayDir = CameraRig.CameraForward;
 
@@ -492,7 +589,7 @@ namespace Explorator.MechanicGym
             if (bestMatch != null)
             {
                 Simulation.Context.SituationalUIModule.ManualTaggingService.TryTagTargetWithVisualSpotCheck(
-                    PlayerSlotId.Player1,
+                    activePlayer.PlayerSlot,
                     eyePos,
                     bestMatch.Controller.AgentId,
                     bestMatch.Controller.WorldPosition,
@@ -503,8 +600,9 @@ namespace Explorator.MechanicGym
 
         private void TryNeutralizeNearestEnemy(NeutralizationMethod method)
         {
-            if (Simulation.Player1 == null) return;
-            Vector3 pPos = Simulation.Player1.HsmController.Position;
+            TacticalPlayerRig activePlayer = ActiveControlledPlayer;
+            if (activePlayer == null) return;
+            Vector3 pPos = activePlayer.HsmController.Position;
 
             IReadOnlyList<ManagedGymAgent> agents = Simulation.ManagedAgents;
             ManagedGymAgent nearest = null;
@@ -526,7 +624,7 @@ namespace Explorator.MechanicGym
             {
                 float acousticMult = method == NeutralizationMethod.Lethal ? 1f : 0f;
                 nearest.Controller.ApplyNeutralization(
-                    Simulation.Player1.EntityId,
+                    activePlayer.EntityId,
                     method,
                     Simulation.Context.Authority.AuthoritativeTime,
                     acousticMult);
@@ -535,8 +633,9 @@ namespace Explorator.MechanicGym
 
         private void CheckProximityTriggers()
         {
-            if (Simulation.Player1 == null) return;
-            Vector3 pos = Simulation.Player1.HsmController.Position;
+            TacticalPlayerRig activePlayer = ActiveControlledPlayer;
+            if (activePlayer == null) return;
+            Vector3 pos = activePlayer.HsmController.Position;
             bool insideAny = false;
 
             IReadOnlyList<GymTriggerSpec> triggers = Simulation.Blueprint.TriggerSpecs;
@@ -548,7 +647,7 @@ namespace Explorator.MechanicGym
                     insideAny = true;
                     if (!_wasInTriggerPad)
                     {
-                        Simulation.ExecuteTrigger(trg.ActionType, trg.Station, Simulation.Player1);
+                        Simulation.ExecuteTrigger(trg.ActionType, trg.Station, activePlayer);
                     }
                     break;
                 }
@@ -566,7 +665,7 @@ namespace Explorator.MechanicGym
                     HumanoidVisualRole.Player2,
                     _rigPalette,
                     transform);
-                _player2Animator = new HumanoidProceduralAnimator(_player2Rig);
+                _player2Animator = new HumanoidProceduralAnimator(_player2Rig, Simulation.Context.ConfigProvider);
             }
             else if (_player2Rig != null)
             {
@@ -582,11 +681,29 @@ namespace Explorator.MechanicGym
             bool hasP2 = Simulation.Player2 != null;
             Vector3 p2Pos = hasP2 ? Simulation.Player2.HsmController.Position : Vector3.zero;
 
-            // 1. Player 1 Full-Body IK Procedural Animation
+            // 1. Player 1 Full-Body IK Procedural Animation (including synchronized 2P Co-op First Aid assist)
             if (_player1Animator != null && Simulation.Player1 != null)
             {
-                HumanoidAnimationInput p1AnimInput = BuildPlayerAnimationInput(Simulation.Player1, isCoopAssistingPartner: false);
+                bool p1AssistingP2 = Simulation.Player2 != null
+                    && Simulation.Context.InjuryModule.FirstAidCoordinator.TryGetActiveSession(Simulation.Player2.EntityId, out var p2AidSession)
+                    && p2AidSession.IsActive
+                    && p2AidSession.Mode == FirstAidMode.CoopPartnerAssisted
+                    && p2AidSession.ProviderEntityId == Simulation.Player1.EntityId;
+
+                HumanoidAnimationInput p1AnimInput = BuildPlayerAnimationInput(Simulation.Player1, p1AssistingP2);
                 _player1Animator.Evaluate(in p1AnimInput, dt);
+
+                // Sync live CapsuleCollider dimensions to smooth Prone / Crouch / Stand height & centerY
+                if (_player1DepenetrationCollider != null)
+                {
+                    float liveHeight = Simulation.Player1.HsmController.CurrentCapsuleHeight;
+                    float liveCenterY = Simulation.Player1.HsmController.CurrentCapsuleCenterY;
+                    float reqRadius = Simulation.Context.ConfigProvider.Current.LocomotionAndTraversal.CapsuleRadius;
+                    float effRadius = Mathf.Clamp(reqRadius, 0.15f, Mathf.Max(0.15f, (liveHeight - 0.04f) * 0.5f));
+                    _player1DepenetrationCollider.height = liveHeight;
+                    _player1DepenetrationCollider.radius = effRadius;
+                    _player1DepenetrationCollider.center = new Vector3(0f, liveCenterY, 0f);
+                }
             }
 
             // 2. Player 2 Full-Body IK Procedural Animation (including synchronized 2P Co-op First Aid assist)
@@ -619,7 +736,7 @@ namespace Explorator.MechanicGym
                     visual = new AgentVisualBundle
                     {
                         Rig = rig,
-                        Animator = new HumanoidProceduralAnimator(rig),
+                        Animator = new HumanoidProceduralAnimator(rig, Simulation.Context.ConfigProvider),
                         LodThrottler = new AnimationLodThrottler(),
                         PreviousPosition = entry.Controller.WorldPosition
                     };
@@ -659,6 +776,11 @@ namespace Explorator.MechanicGym
                     || entry.Controller.RadioLinkState == RadioLinkState.CheckInOverdue)
                 {
                     aiFlags |= CharacterAnimationFlags.IsRadioGesturing;
+                }
+
+                if (entry.Controller.IsRevivingUnconsciousAlly)
+                {
+                    aiFlags |= CharacterAnimationFlags.IsRevivingUnconsciousAlly;
                 }
 
                 var aiInput = new HumanoidAnimationInput
@@ -712,6 +834,9 @@ namespace Explorator.MechanicGym
                 Stance = hsm.CurrentStance,
                 Gait = hsm.CurrentGait,
                 CoverState = rig.CoverController.AttachmentState,
+                CoverFacing = rig.CoverController.CurrentCoverFacing,
+                CoverCompressedHeightMeters = rig.CoverController.CurrentCompressedHeightMeters,
+                CoverLateralSpeed = rig.CoverController.CurrentLateralSpeed,
                 CoverNormal = rig.CoverController.CurrentCoverNormal,
                 LeanDirection = rig.CoverController.ActiveLean,
                 AimPitchDegrees = hsm.AimPitchDegrees,
@@ -735,22 +860,38 @@ namespace Explorator.MechanicGym
 
         private void UpdateOtsCameraAndCenterAimRay()
         {
-            if (CameraRig == null || Simulation.Player1 == null) return;
+            TacticalPlayerRig activePlayer = ActiveControlledPlayer;
+            if (CameraRig == null || activePlayer == null) return;
 
-            TacticalCharacterHsmController hsm = Simulation.Player1.HsmController;
-            Vector3 leanOffset = Simulation.Player1.CoverController.CurrentLeanWorldOffset;
+            TacticalCharacterHsmController hsm = activePlayer.HsmController;
+            Vector3 leanOffset = activePlayer.CoverController.CurrentLeanWorldOffset;
+
+            bool onOverheadPipe = hsm.CurrentRootState == CharacterRootState.Traversal
+                && (hsm.CurrentSubState == CharacterSubState.OverheadPipeHang
+                    || hsm.CurrentSubState == CharacterSubState.OverheadPipeCrawl);
+
+            OverheadPipeCameraContext pipeCamCtx = OverheadPipeCameraContext.None;
+            if (onOverheadPipe)
+            {
+                Vector3 pipeAxisPt = hsm.ActiveIkAnchorPosition.sqrMagnitude > 0.01f
+                    ? hsm.ActiveIkAnchorPosition
+                    : (hsm.Position + Vector3.up * Simulation.Context.ConfigProvider.Current.LocomotionAndTraversal.OverheadPipeHangVerticalOffset);
+                pipeCamCtx = new OverheadPipeCameraContext(pipeAxisPt.y, pipeRadius: 0.13f, pipeAxisPt);
+            }
 
             CameraRig.EvaluateCameraTransform(
                 hsm.Position,
                 hsm.CurrentStance,
                 leanOffset,
-                Time.deltaTime);
+                Time.deltaTime,
+                in pipeCamCtx);
 
             // OTS Camera Near-Clip Safety: prevent local player head/right shoulder from clipping camera near plane
             float nearFadeDist = Simulation.Context.ConfigProvider.Current.OtsCameraAndReticle.OtsCameraNearFadeDistance;
             _player1Rig?.ApplyOtsCameraNearClipSafety(CameraRig.CameraPosition, nearFadeDist);
+            _player2Rig?.ApplyOtsCameraNearClipSafety(CameraRig.CameraPosition, nearFadeDist);
 
-            Vector3 eyePos = hsm.Position + Vector3.up * (hsm.CurrentStance == MovementStance.Standing ? 1.55f : 1.05f);
+            Vector3 eyePos = hsm.VisualPerceptionTargetPosition;
             LatestCenterAimRay = CameraRig.EvaluateCenterScreenAimRay(eyePos);
 
             if (_mainCamera != null)

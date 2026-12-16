@@ -74,7 +74,11 @@ namespace Explorator.Modules.SituationalAwarenessUI
             {
                 baseSpread = cfg.ReticleSpreadWalkPixels;
             }
-            else if (stance == MovementStance.Crouching || stance == MovementStance.Prone)
+            else if (stance == MovementStance.Prone)
+            {
+                baseSpread = cfg.ReticleSpreadPronePixels > 0.1f ? cfg.ReticleSpreadPronePixels : cfg.ReticleSpreadCrouchPixels;
+            }
+            else if (stance == MovementStance.Crouching)
             {
                 baseSpread = cfg.ReticleSpreadCrouchPixels;
             }

@@ -47,6 +47,11 @@ namespace Explorator.Modules.LocomotionAndTraversal
         private bool _controlPressPendingOnLedge;
         private bool _ignoreControlUntilReleased;
         private bool _bypassLedgeCatch;
+        private float _airborneEdgeStuckTimer;
+        private Vector3 _lastAirborneWallNormal;
+        private float _currentCapsuleHeight;
+        private float _currentCapsuleCenterY;
+        private float _stanceRiseBlockedNoticeTimer;
         private bool _isGrounded = true;
         private SimEntityId _activeCoopPartnerId = SimEntityId.Invalid;
         private TraversalReplicationState _lastReplicatedState;
@@ -63,7 +68,7 @@ namespace Explorator.Modules.LocomotionAndTraversal
         public float AimYawDegrees => _aimYawDegrees;
         public float AimPitchDegrees => _aimPitchDegrees;
         public bool IsGrounded => _isGrounded;
-        public bool IsInSafeCover => CurrentRootState == CharacterRootState.Cover
+        public bool IsInSafeCover => (CurrentRootState == CharacterRootState.Cover || CurrentRootState == CharacterRootState.FirstAid)
             && _coverController != null
             && _coverController.AttachmentState != CoverAttachmentState.None
             && !_coverController.IsTransitioningBetweenCover;
@@ -75,6 +80,53 @@ namespace Explorator.Modules.LocomotionAndTraversal
         public float PipeRegrabCooldownRemaining => _pipeRegrabCooldownRemaining;
         public bool IsBlockedActionStaggerActive => _blockedActionStaggerTimer > 0f;
         public bool BypassLedgeCatch => _bypassLedgeCatch;
+        public int EdgeSlideOffResolutionsCount { get; private set; }
+        public float CurrentCapsuleHeight => _currentCapsuleHeight;
+        public float CurrentCapsuleCenterY => _currentCapsuleCenterY;
+        public bool IsRiseBlockedByOverhead => _stanceRiseBlockedNoticeTimer > 0f;
+        public float CurrentVisualTargetHeightOffset
+        {
+            get
+            {
+                if (CurrentStance == MovementStance.Prone)
+                {
+                    LocomotionAndTraversalConfig cfg = _configProvider.Current.LocomotionAndTraversal;
+                    float proneCenter = cfg.ProneCapsuleCenterY > 0.1f ? cfg.ProneCapsuleCenterY : 0.275f;
+                    return Mathf.Clamp(proneCenter, 0.22f, 0.35f);
+                }
+
+                // Overhead horizontal pipe full-body wrap: eyes hang cleanly below the pipe (not above in the ceiling!)
+                if (CurrentRootState == CharacterRootState.Traversal
+                    && (CurrentSubState == CharacterSubState.OverheadPipeHang
+                        || CurrentSubState == CharacterSubState.OverheadPipeCrawl))
+                {
+                    return 0.36f;
+                }
+
+                // Dynamic Cover Height Matching: keep AI visibility anchor strictly below coverTopY - coverHeadSafetyMargin
+                // unless the operative is actively peeking/aiming out of cover!
+                if (CurrentRootState == CharacterRootState.Cover && _coverController != null)
+                {
+                    if (_coverController.ActiveLean != LeanDirection.None)
+                    {
+                        float peekHeight = _coverController.CurrentLocalCoverHeightMeters > 0.3f
+                            ? _coverController.CurrentLocalCoverHeightMeters + 0.15f
+                            : 1.25f;
+                        return Mathf.Clamp(peekHeight, 0.85f, 1.55f);
+                    }
+
+                    LocomotionAndTraversalConfig coverCfg = _configProvider.Current.LocomotionAndTraversal;
+                    float margin = coverCfg.CoverHeadSafetyMargin > 0.01f ? coverCfg.CoverHeadSafetyMargin : 0.12f;
+                    float maxConcealedY = _coverController.CurrentLocalCoverHeightMeters > 0.3f
+                        ? _coverController.CurrentLocalCoverHeightMeters - margin
+                        : _coverController.CurrentCompressedHeightMeters;
+                    return Mathf.Clamp(Mathf.Min(_currentCapsuleHeight - 0.06f, maxConcealedY), 0.28f, 1.30f);
+                }
+
+                return CurrentStance == MovementStance.Crouching ? 0.86f : 1.30f;
+            }
+        }
+        public Vector3 VisualPerceptionTargetPosition => _position + Vector3.up * CurrentVisualTargetHeightOffset;
         public Vector3 ActiveIkAnchorPosition
         {
             get
@@ -122,6 +174,34 @@ namespace Explorator.Modules.LocomotionAndTraversal
             _probeBackend = probeBackend;
             _onEmitNoise = onEmitNoise;
             _onFallTraumaDetected = onFallTraumaDetected;
+            LocomotionAndTraversalConfig initLoco = _configProvider.Current.LocomotionAndTraversal;
+            _currentCapsuleHeight = initLoco.CapsuleHeight > 0.5f ? initLoco.CapsuleHeight : 1.8f;
+            _currentCapsuleCenterY = _currentCapsuleHeight * 0.5f;
+        }
+
+        /// <summary>
+        /// Zero-allocation overhead ceiling/obstacle clearance probe required before rising
+        /// from Prone to Crouch/Stand or from Crouch to Stand.
+        /// </summary>
+        public bool CheckOverheadClearanceForHeight(float targetHeight)
+        {
+            if (_probeBackend == null || targetHeight <= _currentCapsuleHeight + 0.02f)
+            {
+                return true;
+            }
+
+            LocomotionAndTraversalConfig locoCfg = _configProvider.Current.LocomotionAndTraversal;
+            if (_probeBackend is IOverheadClearanceProbeBackend overheadBackend)
+            {
+                return overheadBackend.CheckOverheadClearance(_position, locoCfg.CapsuleRadius, targetHeight, locoCfg.CapsuleSkinWidth);
+            }
+
+            float radius = Mathf.Clamp(locoCfg.CapsuleRadius * 0.85f, 0.14f, 0.35f);
+            float startH = Mathf.Max(radius * 2f + 0.05f, _currentCapsuleHeight);
+            float travel = Mathf.Max(0.05f, targetHeight - startH);
+            Vector3 bottom = _position + Vector3.up * (radius + 0.04f);
+            Vector3 top = _position + Vector3.up * (startH - radius);
+            return _probeBackend.IsPathClear(bottom, top, radius, Vector3.up, travel);
         }
 
         public void SetWorldPosition(Vector3 worldPosition, bool grounded)
@@ -166,6 +246,12 @@ namespace Explorator.Modules.LocomotionAndTraversal
             _controlPressPendingOnLedge = false;
             _ignoreControlUntilReleased = false;
             _bypassLedgeCatch = false;
+            _airborneEdgeStuckTimer = 0f;
+            _lastAirborneWallNormal = Vector3.zero;
+            _stanceRiseBlockedNoticeTimer = 0f;
+            LocomotionAndTraversalConfig resetLoco = _configProvider.Current.LocomotionAndTraversal;
+            _currentCapsuleHeight = resetLoco.CapsuleHeight > 0.5f ? resetLoco.CapsuleHeight : 1.8f;
+            _currentCapsuleCenterY = _currentCapsuleHeight * 0.5f;
         }
 
         public void SetCoopBoostState(bool isActive, bool isBooster, SimEntityId partnerEntityId, float normalizedProgress)
@@ -260,6 +346,10 @@ namespace Explorator.Modules.LocomotionAndTraversal
             {
                 _blockedActionStaggerTimer = Mathf.Max(0f, _blockedActionStaggerTimer - deltaTime);
             }
+            if (_stanceRiseBlockedNoticeTimer > 0f)
+            {
+                _stanceRiseBlockedNoticeTimer = Mathf.Max(0f, _stanceRiseBlockedNoticeTimer - deltaTime);
+            }
 
             bool freshSpaceDown = input.JumpPressed || (input.SpaceHeld && !_wasSpaceHeldLastTick);
             bool spaceReleased = input.SpaceReleased || (!input.SpaceHeld && _wasSpaceHeldLastTick);
@@ -330,7 +420,7 @@ namespace Explorator.Modules.LocomotionAndTraversal
                     break;
 
                 case CharacterRootState.Cover:
-                    TickCoverRootState(in input, in capabilityContext, deltaTime);
+                    TickCoverRootState(in input, in capabilityContext, freshSpaceDown, deltaTime);
                     break;
 
                 case CharacterRootState.Airborne:
@@ -371,15 +461,31 @@ namespace Explorator.Modules.LocomotionAndTraversal
                     CurrentSubState = _coverController.AttachmentState == CoverAttachmentState.HighCover
                         ? CharacterSubState.HighCoverAttached
                         : CharacterSubState.LowCoverAttached;
-                    CurrentStance = _coverController.AttachmentState == CoverAttachmentState.LowCover
-                        ? MovementStance.Crouching
-                        : MovementStance.Standing;
+                    if (_coverController.AttachmentState == CoverAttachmentState.LowCover)
+                    {
+                        // Preserve Prone behind low cover (allows Prone Combat First Aid behind cover per GDO Sec 3)
+                        if (CurrentStance != MovementStance.Prone)
+                        {
+                            CurrentStance = MovementStance.Crouching;
+                        }
+                    }
+                    else
+                    {
+                        CurrentStance = CheckOverheadClearanceForHeight(locoCfg.CapsuleHeight)
+                            ? MovementStance.Standing
+                            : (CheckOverheadClearanceForHeight(locoCfg.CapsuleCrouchHeight) ? MovementStance.Crouching : MovementStance.Prone);
+                    }
+                    UpdateCapsuleDimensionsForCurrentStance(locoCfg, deltaTime, snapImmediately: false);
                     return;
                 }
             }
 
+            // Compute move intent first so Sprint/Jump auto-rise out of Prone can be evaluated cleanly
+            Vector3 moveDir = ComputePlanarMoveDirection(input.MoveAxis, input.CameraForwardPlanar, out float analogMagnitude);
+
             // Top-Down Edge Mount (Approach elevated walkable edge + Hold Control -> climb down into LedgeHang)
-            if (input.ControlHeld
+            if (CurrentStance != MovementStance.Prone
+                && input.ControlHeld
                 && !_ignoreControlUntilReleased
                 && _isGrounded
                 && _pipeRegrabCooldownRemaining <= 0f)
@@ -405,7 +511,8 @@ namespace Explorator.Modules.LocomotionAndTraversal
             }
 
             // Hold Space (>= spaceClimbHoldThresholdSec): Climb High Walls / Containers / Roofs OR Attach to Pipes
-            if (input.SpaceHeld
+            if (CurrentStance != MovementStance.Prone
+                && input.SpaceHeld
                 && _spaceHoldDuration >= locoCfg.SpaceClimbHoldThresholdSec
                 && _pipeRegrabCooldownRemaining <= 0f
                 && capabilityContext.HasCapability(MechanicalCapabilityFlags.VerticalTraversal))
@@ -418,7 +525,8 @@ namespace Explorator.Modules.LocomotionAndTraversal
             }
 
             // Explicit interact press (E) for ledges/pipes/anchors near climbable volumes
-            if (input.TraversalInteractPressed
+            if (CurrentStance != MovementStance.Prone
+                && input.TraversalInteractPressed
                 && _pipeRegrabCooldownRemaining <= 0f
                 && capabilityContext.HasCapability(MechanicalCapabilityFlags.VerticalTraversal)
                 && _environmentRegistry.HasNearbyClimbableVolume(_position, locoCfg.TraversalProbeRadius))
@@ -456,7 +564,8 @@ namespace Explorator.Modules.LocomotionAndTraversal
             }
             else if (freshSpaceDown && _isGrounded)
             {
-                if (input.SpaceHeld
+                if (CurrentStance != MovementStance.Prone
+                    && input.SpaceHeld
                     && _pipeRegrabCooldownRemaining <= 0f
                     && capabilityContext.HasCapability(MechanicalCapabilityFlags.VerticalTraversal)
                     && HasImmediateSpaceHoldClimbTarget(in input, locoCfg))
@@ -470,6 +579,30 @@ namespace Explorator.Modules.LocomotionAndTraversal
                     // Open space or single-frame tap: zero-latency immediate tactical jump
                     triggerJump = true;
                 }
+            }
+
+            // Resolve requested stance with mandatory overhead ceiling clearance check before rising
+            MovementStance requestedStance = input.RequestedStance;
+            bool sprintRequestsRise = CurrentStance == MovementStance.Prone
+                && input.SprintHeld
+                && analogMagnitude > 0.2f
+                && capabilityContext.HasCapability(MechanicalCapabilityFlags.Sprint);
+            bool jumpRequestsRise = CurrentStance == MovementStance.Prone
+                && triggerJump
+                && capabilityContext.HasCapability(MechanicalCapabilityFlags.ObstacleJump);
+
+            if (sprintRequestsRise || jumpRequestsRise)
+            {
+                requestedStance = MovementStance.Standing;
+            }
+
+            CurrentStance = ResolveGroundedStanceWithOverheadCheck(CurrentStance, requestedStance, locoCfg);
+            UpdateCapsuleDimensionsForCurrentStance(locoCfg, deltaTime, snapImmediately: false);
+
+            // If ceiling blocked rising out of Prone, disallow jump/vault so head never clips overhead geometry
+            if (CurrentStance == MovementStance.Prone)
+            {
+                triggerJump = false;
             }
 
             if (triggerJump && _isGrounded)
@@ -502,6 +635,8 @@ namespace Explorator.Modules.LocomotionAndTraversal
                     _airLaunchHorizontalSpeed = new Vector3(_velocity.x, 0f, _velocity.z).magnitude;
                     _velocity.y = locoCfg.ObstacleJumpVelocity;
                     _airbornePeakY = _position.y;
+                    _airborneEdgeStuckTimer = 0f;
+                    _lastAirborneWallNormal = Vector3.zero;
                     CurrentRootState = CharacterRootState.Airborne;
                     CurrentSubState = CharacterSubState.ObstacleJump;
                     NormalizedActionProgress = 0f;
@@ -519,10 +654,6 @@ namespace Explorator.Modules.LocomotionAndTraversal
             {
                 _blockedActionStaggerTimer = 0.35f;
             }
-
-            // Compute desired stance & gait strictly per GDO Section 2 & 3
-            Vector3 moveDir = ComputePlanarMoveDirection(input.MoveAxis, input.CameraForwardPlanar, out float analogMagnitude);
-            CurrentStance = input.RequestedStance;
 
             bool wantsSprint = input.SprintHeld
                 && analogMagnitude > 0.2f
@@ -542,29 +673,27 @@ namespace Explorator.Modules.LocomotionAndTraversal
             else if (wantsSprint)
             {
                 CurrentGait = LocomotionGait.Sprint;
-                targetSpeed = locoCfg.StandingSprintSpeed;
+                targetSpeed = locoCfg.StandingSprintSpeed * Mathf.Clamp01(capabilityContext.MoveSpeedMultiplier);
             }
             else if (wantsStealth)
             {
                 CurrentGait = LocomotionGait.SlowStealth;
                 if (CurrentStance == MovementStance.Prone)
                 {
-                    targetSpeed = locoCfg.ProneCrawlSpeed * analogMagnitude;
+                    // GDO Section 2.2 & 3: Prone crawl speed uses ProneSpeedMultiplier (allows injured-leg crawling behind cover; slows with injured arms)
+                    targetSpeed = locoCfg.ProneCrawlSpeed * analogMagnitude * Mathf.Clamp01(capabilityContext.ProneSpeedMultiplier);
                 }
                 else
                 {
                     // GDO Section 2.2: Stealth mobility scales smoothly with analog input speed
-                    targetSpeed = Mathf.Lerp(locoCfg.StealthMinSpeed, locoCfg.StealthMaxSpeed, analogMagnitude);
+                    targetSpeed = Mathf.Lerp(locoCfg.StealthMinSpeed, locoCfg.StealthMaxSpeed, analogMagnitude) * Mathf.Clamp01(capabilityContext.MoveSpeedMultiplier);
                 }
             }
             else
             {
                 CurrentGait = LocomotionGait.Walk;
-                targetSpeed = locoCfg.StandingWalkSpeed * analogMagnitude;
+                targetSpeed = locoCfg.StandingWalkSpeed * analogMagnitude * Mathf.Clamp01(capabilityContext.MoveSpeedMultiplier);
             }
-
-            // Apply Lower Limb injury speed penalty
-            targetSpeed *= Mathf.Clamp01(capabilityContext.MoveSpeedMultiplier);
 
             // Battlefield-grade snappy ground acceleration, braking & counter-strafe direction reversal boost
             Vector3 currentPlanarVel = new Vector3(_velocity.x, 0f, _velocity.z);
@@ -592,10 +721,8 @@ namespace Explorator.Modules.LocomotionAndTraversal
             Vector3 nextPlanarVel = Vector3.MoveTowards(currentPlanarVel, targetPlanarVel, accel * deltaTime);
             _velocity = new Vector3(nextPlanarVel.x, 0f, nextPlanarVel.z);
 
-            // Deterministic swept capsule collision resolution (ZERO wall clipping!)
-            float activeHeight = CurrentStance == MovementStance.Standing
-                ? locoCfg.CapsuleHeight
-                : locoCfg.CapsuleCrouchHeight;
+            // Deterministic swept capsule collision resolution using live stance-resized capsule height (fits under low barriers in Prone!)
+            float activeHeight = _currentCapsuleHeight;
 
             if (_probeBackend != null)
             {
@@ -653,6 +780,8 @@ namespace Explorator.Modules.LocomotionAndTraversal
                     _isGrounded = false;
                     _airLaunchHorizontalSpeed = new Vector3(_velocity.x, 0f, _velocity.z).magnitude;
                     _airbornePeakY = _position.y;
+                    _airborneEdgeStuckTimer = 0f;
+                    _lastAirborneWallNormal = Vector3.zero;
                     CurrentRootState = CharacterRootState.Airborne;
                     CurrentSubState = CharacterSubState.Falling;
                     return;
@@ -661,7 +790,15 @@ namespace Explorator.Modules.LocomotionAndTraversal
 
             // Update deterministic Grounded HSM sub-state
             float horizontalSpeed = new Vector3(_velocity.x, 0f, _velocity.z).magnitude;
-            if (horizontalSpeed <= 0.05f)
+            if (CurrentStance == MovementStance.Prone)
+            {
+                CurrentSubState = CharacterSubState.StealthProneCrawl;
+                if (horizontalSpeed <= 0.05f)
+                {
+                    CurrentGait = LocomotionGait.Idle;
+                }
+            }
+            else if (horizontalSpeed <= 0.05f)
             {
                 CurrentSubState = CharacterSubState.Idle;
                 CurrentGait = LocomotionGait.Idle;
@@ -686,7 +823,7 @@ namespace Explorator.Modules.LocomotionAndTraversal
             NormalizedActionProgress = 0f;
 
             // Evaluate & emit GDO Section 2.2 grounded movement acoustic profile
-            EmitGroundedMovementNoise(analogMagnitude, horizontalSpeed, deltaTime, acCfg);
+            EmitGroundedMovementNoise(analogMagnitude, horizontalSpeed, deltaTime, locoCfg, acCfg, in capabilityContext);
         }
 
         private void TickAirborneRootState(
@@ -718,8 +855,11 @@ namespace Explorator.Modules.LocomotionAndTraversal
             _velocity = new Vector3(planarVel.x, nextVelY, planarVel.z);
 
             // Execute full swept capsule collision mid-air so air-steering into a wall slides cleanly with ZERO clipping
+            float prevY = _position.y;
+            float minWalkableY = Mathf.Cos(Mathf.Clamp(locoCfg.MaxSlopeAngleDegrees, 5f, 85f) * (Mathf.PI / 180f));
             bool landed = false;
             float landingY = 0f;
+            Vector3 edgeWallNormal = Vector3.zero;
             if (_probeBackend != null)
             {
                 SweptCapsuleMoveResult airMove = _probeBackend.MoveAndSlideCapsule(
@@ -734,6 +874,11 @@ namespace Explorator.Modules.LocomotionAndTraversal
 
                 _position = airMove.FinalPosition;
                 _velocity = airMove.ResultingVelocity;
+                if (airMove.HitWall && airMove.LastWallNormal.sqrMagnitude > 0.001f)
+                {
+                    edgeWallNormal = airMove.LastWallNormal;
+                    _lastAirborneWallNormal = edgeWallNormal;
+                }
 
                 if (airMove.HitGround && _velocity.y <= 0.05f)
                 {
@@ -742,11 +887,53 @@ namespace Explorator.Modules.LocomotionAndTraversal
                     CurrentGroundSurface = airMove.GroundSurface;
                 }
                 else if (_velocity.y <= 0f
-                    && _probeBackend.CheckGround(_position + Vector3.up * 0.25f, 0.35f, out Vector3 groundPt, out _, out SurfaceAcousticType surface))
+                    && _probeBackend.CheckGround(_position + Vector3.up * 0.25f, 0.35f, out Vector3 groundPt, out Vector3 groundNormal, out SurfaceAcousticType surface)
+                    && groundNormal.y >= minWalkableY)
                 {
                     landed = true;
                     landingY = groundPt.y;
                     CurrentGroundSurface = surface;
+                }
+
+                // Anti-stuck Airborne/Falling failsafe: if capsule wedges on an unwalkable 90-degree block edge
+                // with near-zero vertical displacement for >= 0.15s, snap to valid support or slide cleanly off the edge!
+                if (!landed && _velocity.y <= 0.05f && Mathf.Abs(_position.y - prevY) < 0.008f)
+                {
+                    _airborneEdgeStuckTimer += deltaTime;
+                    if (_airborneEdgeStuckTimer >= 0.15f)
+                    {
+                        if (_probeBackend.CheckGround(_position + Vector3.up * 0.30f, 0.55f, out Vector3 recoverPt, out Vector3 recoverNormal, out SurfaceAcousticType recoverSurface)
+                            && recoverNormal.y >= minWalkableY)
+                        {
+                            landed = true;
+                            landingY = recoverPt.y;
+                            CurrentGroundSurface = recoverSurface;
+                        }
+                        else
+                        {
+                            Vector3 pushDir = edgeWallNormal.sqrMagnitude > 0.001f
+                                ? edgeWallNormal
+                                : (_lastAirborneWallNormal.sqrMagnitude > 0.001f
+                                    ? _lastAirborneWallNormal
+                                    : (_rotation * Vector3.forward));
+                            pushDir.y = 0f;
+                            if (pushDir.sqrMagnitude <= 0.001f)
+                            {
+                                pushDir = Vector3.forward;
+                            }
+                            pushDir.Normalize();
+
+                            _position += pushDir * 0.18f;
+                            _velocity = new Vector3(pushDir.x * 2.5f, Mathf.Min(_velocity.y, -2.5f), pushDir.z * 2.5f);
+                            EdgeSlideOffResolutionsCount++;
+                        }
+
+                        _airborneEdgeStuckTimer = 0f;
+                    }
+                }
+                else
+                {
+                    _airborneEdgeStuckTimer = 0f;
                 }
             }
             else
@@ -817,6 +1004,8 @@ namespace Explorator.Modules.LocomotionAndTraversal
                 _velocity.y = 0f;
                 _isGrounded = true;
                 _bypassLedgeCatch = false;
+                _airborneEdgeStuckTimer = 0f;
+                _lastAirborneWallNormal = Vector3.zero;
                 CurrentRootState = CharacterRootState.Grounded;
                 CurrentSubState = CharacterSubState.Idle;
 
@@ -849,8 +1038,12 @@ namespace Explorator.Modules.LocomotionAndTraversal
         private void TickCoverRootState(
             in LocomotionInputSnapshot input,
             in CharacterCapabilityContext capabilityContext,
+            bool freshSpaceDown,
             float deltaTime)
         {
+            LocomotionAndTraversalConfig locoCfg = _configProvider.Current.LocomotionAndTraversal;
+            AcousticPropagationConfig acCfg = _configProvider.Current.AcousticPropagation;
+
             if (input.CoverTogglePressed)
             {
                 _coverController.DetachCover();
@@ -860,14 +1053,28 @@ namespace Explorator.Modules.LocomotionAndTraversal
                 return;
             }
 
-            // Unbroken adjacent cover-to-cover transition without exposing character
-            if (input.CoverTransitionPressed && !_coverController.IsTransitioningBetweenCover)
+            // Evaluate 3D camera-directed Cover-to-Cover highlight while attached to cover (zero allocations)
+            if (!_coverController.IsTransitioningBetweenCover)
             {
-                Vector3 desiredDir = ComputePlanarMoveDirection(input.MoveAxis, input.CameraForwardPlanar, out float mag);
-                if (mag > 0.1f)
+                Vector3 camLook3D = (Mathf.Abs(_aimYawDegrees) > 0.001f || Mathf.Abs(_aimPitchDegrees) > 0.001f)
+                    ? Quaternion.Euler(_aimPitchDegrees, _aimYawDegrees, 0f) * Vector3.forward
+                    : (input.CameraForwardPlanar.sqrMagnitude > 0.001f ? input.CameraForwardPlanar.normalized : (_rotation * Vector3.forward));
+                Vector3 camEyeOrigin = _position + Vector3.up * Mathf.Clamp(_currentCapsuleHeight, 0.65f, 1.55f);
+                _coverController.UpdateCameraCoverTarget(camEyeOrigin, camLook3D);
+            }
+
+            // Camera-directed automatic Cover-to-Cover transition on [Space] or [V] (respects Lower Limb injury speed cap!)
+            if (!_coverController.IsTransitioningBetweenCover && (freshSpaceDown || input.CoverTransitionPressed))
+            {
+                TraversalProbesExecutedLastTick++;
+                bool startedCameraTransfer = _coverController.TryBeginCameraDirectedCoverTransition(capabilityContext.MoveSpeedMultiplier);
+                if (!startedCameraTransfer && input.CoverTransitionPressed)
                 {
-                    TraversalProbesExecutedLastTick++;
-                    _coverController.TryBeginAdjacentCoverTransition(desiredDir);
+                    Vector3 desiredDir = ComputePlanarMoveDirection(input.MoveAxis, input.CameraForwardPlanar, out float mag);
+                    if (mag > 0.1f)
+                    {
+                        _coverController.TryBeginAdjacentCoverTransition(desiredDir);
+                    }
                 }
             }
 
@@ -876,14 +1083,103 @@ namespace Explorator.Modules.LocomotionAndTraversal
                 _coverController.TrySetLean(input.RequestedLean, capabilityContext.AllowedCapabilities);
             }
 
-            _coverController.TickCover(deltaTime, out Vector3 desiredPos);
+            // Smooth lateral A/D movement along cover & camera-directed transition execution
+            Vector3 moveDir = ComputePlanarMoveDirection(input.MoveAxis, input.CameraForwardPlanar, out float moveMag);
+            Vector3 prevPos = _position;
+            _coverController.TickCover(
+                deltaTime,
+                moveDir * moveMag,
+                capabilityContext.MoveSpeedMultiplier,
+                out Vector3 desiredPos,
+                out bool emittedTransitionNoise);
+
             _position = desiredPos;
-            _velocity = Vector3.zero;
-            CurrentGait = LocomotionGait.Idle;
+            Vector3 frameDisplacement = desiredPos - prevPos;
+            _velocity = deltaTime > 0.0001f ? frameDisplacement / deltaTime : Vector3.zero;
+            float planarSpeed = new Vector3(_velocity.x, 0f, _velocity.z).magnitude;
+            CurrentGait = planarSpeed > 0.08f ? LocomotionGait.SlowStealth : LocomotionGait.Idle;
+
+            // Emit proportional acoustic noise during Cover-to-Cover transitions or lateral cover movement (GDO Section 2.2)
+            if (emittedTransitionNoise)
+            {
+                float c2cNoise = locoCfg.CoverToCoverNoiseRadius > 0.1f ? locoCfg.CoverToCoverNoiseRadius : acCfg.StealthMaxNoiseRadius;
+                LastEmittedAcousticProfile = MovementAcousticProfile.StealthMinimal;
+                LastEmittedNoiseRadius = c2cNoise;
+                _onEmitNoise?.Invoke(new CharacterNoiseEmission(
+                    AuthorityEntityId,
+                    _position,
+                    MovementAcousticProfile.StealthMinimal,
+                    AcousticImpulseCategory.Footstep,
+                    CurrentGroundSurface,
+                    c2cNoise,
+                    1f));
+            }
+            else if (!_coverController.IsTransitioningBetweenCover && _coverController.CurrentLateralSpeed > 0.08f)
+            {
+                EmitGroundedMovementNoise(0.25f, _coverController.CurrentLateralSpeed, deltaTime, locoCfg, acCfg, in capabilityContext);
+            }
+            else if (!_coverController.IsTransitioningBetweenCover)
+            {
+                LastEmittedAcousticProfile = MovementAcousticProfile.Silent;
+                LastEmittedNoiseRadius = 0f;
+            }
+
+            // Sync stance & compressed capsule height dynamically to exact local cover height (ZERO head protrusion!)
+            if (!_coverController.IsTransitioningBetweenCover && _coverController.ActiveLean == LeanDirection.None)
+            {
+                if (_coverController.AttachmentState == CoverAttachmentState.LowCover && input.RequestedStance == MovementStance.Prone)
+                {
+                    CurrentStance = MovementStance.Prone;
+                    UpdateCapsuleDimensionsForCurrentStance(locoCfg, deltaTime, snapImmediately: false);
+                }
+                else
+                {
+                    CurrentStance = _coverController.AttachmentState == CoverAttachmentState.HighCover
+                        ? MovementStance.Standing
+                        : MovementStance.Crouching;
+                    _currentCapsuleHeight = _coverController.CurrentCompressedHeightMeters;
+                    _currentCapsuleCenterY = _currentCapsuleHeight * 0.5f;
+                }
+            }
+            else if (_coverController.IsTransitioningBetweenCover)
+            {
+                CurrentStance = MovementStance.Crouching;
+                _currentCapsuleHeight = _coverController.CurrentCompressedHeightMeters;
+                _currentCapsuleCenterY = _currentCapsuleHeight * 0.5f;
+            }
+
+            // Orient character cleanly: travel direction during CoverToCoverMove, aim during peek, or Left/Right along cover!
+            Vector3 targetFacingDir = Vector3.zero;
+            if (_coverController.IsTransitioningBetweenCover)
+            {
+                Vector3 travelFlat = new Vector3(frameDisplacement.x, 0f, frameDisplacement.z);
+                if (travelFlat.sqrMagnitude > 0.00001f)
+                {
+                    targetFacingDir = travelFlat.normalized;
+                }
+            }
+            else if (_coverController.ActiveLean != LeanDirection.None)
+            {
+                Vector3 aimFlat = new Vector3(input.CameraForwardPlanar.x, 0f, input.CameraForwardPlanar.z);
+                targetFacingDir = aimFlat.sqrMagnitude > 0.001f ? aimFlat.normalized : -_coverController.CurrentCoverNormal;
+            }
+            else
+            {
+                // Flush against cover wall facing Left or Right along the cover tangent (preserved when idle!)
+                Vector3 tan = _coverController.CurrentCoverTangent;
+                Vector3 lateralDir = _coverController.CurrentCoverFacing == CoverFacingDirection.Right ? tan : -tan;
+                targetFacingDir = (lateralDir * 0.90f + _coverController.CurrentCoverNormal * 0.43f).normalized;
+            }
+
+            if (targetFacingDir.sqrMagnitude > 0.001f)
+            {
+                Quaternion targetRot = Quaternion.LookRotation(targetFacingDir, Vector3.up);
+                _rotation = Quaternion.RotateTowards(_rotation, targetRot, locoCfg.TurnSpeedDegreesPerSecond * deltaTime);
+            }
 
             if (_coverController.IsTransitioningBetweenCover)
             {
-                CurrentSubState = CharacterSubState.CoverTransitioning;
+                CurrentSubState = CharacterSubState.CoverToCoverMove;
                 NormalizedActionProgress = _coverController.CoverTransitionProgress;
             }
             else if (_coverController.ActiveLean != LeanDirection.None)
@@ -894,8 +1190,8 @@ namespace Explorator.Modules.LocomotionAndTraversal
             else
             {
                 CurrentSubState = _coverController.AttachmentState == CoverAttachmentState.HighCover
-                    ? CharacterSubState.HighCoverAttached
-                    : CharacterSubState.LowCoverAttached;
+                    ? CharacterSubState.CoverHighStand
+                    : CharacterSubState.CoverLowCrouch;
                 NormalizedActionProgress = 0f;
             }
         }
@@ -1347,11 +1643,100 @@ namespace Explorator.Modules.LocomotionAndTraversal
             return _rotation * Vector3.forward;
         }
 
+        private MovementStance ResolveGroundedStanceWithOverheadCheck(
+            MovementStance currentStance,
+            MovementStance requestedStance,
+            LocomotionAndTraversalConfig locoCfg)
+        {
+            if (requestedStance == currentStance)
+            {
+                return currentStance;
+            }
+
+            // Dropping lower (Stand -> Crouch -> Prone) never increases collider height and is always permitted on ground
+            if (requestedStance == MovementStance.Prone
+                || (requestedStance == MovementStance.Crouching && currentStance == MovementStance.Standing))
+            {
+                return requestedStance;
+            }
+
+            // Rising upward requires verified overhead clearance so head/torso never clip into low barriers or ceilings
+            float targetHeight = requestedStance == MovementStance.Standing
+                ? locoCfg.CapsuleHeight
+                : locoCfg.CapsuleCrouchHeight;
+
+            if (CheckOverheadClearanceForHeight(targetHeight))
+            {
+                return requestedStance;
+            }
+
+            // If rising Prone -> Standing is blocked, fall back cleanly to Crouching if Crouch clearance exists
+            if (currentStance == MovementStance.Prone
+                && requestedStance == MovementStance.Standing
+                && CheckOverheadClearanceForHeight(locoCfg.CapsuleCrouchHeight))
+            {
+                _stanceRiseBlockedNoticeTimer = 1.25f;
+                return MovementStance.Crouching;
+            }
+
+            _stanceRiseBlockedNoticeTimer = 1.25f;
+            return currentStance;
+        }
+
+        private void UpdateCapsuleDimensionsForCurrentStance(
+            LocomotionAndTraversalConfig locoCfg,
+            float deltaTime,
+            bool snapImmediately)
+        {
+            float proneHeight = locoCfg.ProneCapsuleHeight > 0.25f ? locoCfg.ProneCapsuleHeight : 0.55f;
+            float proneCenterY = locoCfg.ProneCapsuleCenterY > 0.1f ? locoCfg.ProneCapsuleCenterY : (proneHeight * 0.5f);
+            float standHeight = locoCfg.CapsuleHeight > 0.5f ? locoCfg.CapsuleHeight : 1.8f;
+            float crouchHeight = locoCfg.CapsuleCrouchHeight > 0.4f ? locoCfg.CapsuleCrouchHeight : 1.2f;
+
+            float targetHeight;
+            float targetCenterY;
+            if (CurrentStance == MovementStance.Prone)
+            {
+                targetHeight = proneHeight;
+                targetCenterY = proneCenterY;
+            }
+            else if (CurrentStance == MovementStance.Crouching)
+            {
+                targetHeight = crouchHeight;
+                targetCenterY = crouchHeight * 0.5f;
+            }
+            else
+            {
+                targetHeight = standHeight;
+                targetCenterY = standHeight * 0.5f;
+            }
+
+            if (snapImmediately || deltaTime <= 0f)
+            {
+                _currentCapsuleHeight = targetHeight;
+                _currentCapsuleCenterY = targetCenterY;
+                return;
+            }
+
+            float transitionDuration = Mathf.Max(0.05f,
+                locoCfg.ProneStanceTransitionDurationSec > 0.01f
+                    ? locoCfg.ProneStanceTransitionDurationSec
+                    : locoCfg.StanceTransitionDurationSeconds);
+            float heightSpan = Mathf.Max(0.5f, standHeight - proneHeight);
+            float heightStep = (heightSpan / transitionDuration) * deltaTime;
+            float centerStep = (heightSpan * 0.5f / transitionDuration) * deltaTime;
+
+            _currentCapsuleHeight = Mathf.MoveTowards(_currentCapsuleHeight, targetHeight, heightStep);
+            _currentCapsuleCenterY = Mathf.MoveTowards(_currentCapsuleCenterY, targetCenterY, centerStep);
+        }
+
         private void EmitGroundedMovementNoise(
             float analogMagnitude,
             float horizontalSpeed,
             float deltaTime,
-            AcousticPropagationConfig acCfg)
+            LocomotionAndTraversalConfig locoCfg,
+            AcousticPropagationConfig acCfg,
+            in CharacterCapabilityContext capabilityContext)
         {
             if (CurrentGait == LocomotionGait.Idle || horizontalSpeed <= 0.05f)
             {
@@ -1374,10 +1759,18 @@ namespace Explorator.Modules.LocomotionAndTraversal
             else if (CurrentGait == LocomotionGait.SlowStealth)
             {
                 profile = MovementAcousticProfile.StealthMinimal;
-                float t = Mathf.Clamp01(analogMagnitude);
-                baseRadius = CurrentStance == MovementStance.Prone
-                    ? Mathf.Lerp(acCfg.StealthMinNoiseRadius * 0.75f, acCfg.ProneCrawlNoiseRadius, t)
-                    : Mathf.Lerp(acCfg.StealthMinNoiseRadius, acCfg.StealthMaxNoiseRadius, t);
+                if (CurrentStance == MovementStance.Prone)
+                {
+                    float speedRatio = Mathf.Clamp01(horizontalSpeed / Mathf.Max(0.1f, locoCfg.ProneCrawlSpeed));
+                    float minR = acCfg.ProneNoiseRadiusMin > 0.01f ? acCfg.ProneNoiseRadiusMin : 0.22f;
+                    float maxR = acCfg.ProneNoiseRadiusMax > minR ? acCfg.ProneNoiseRadiusMax : acCfg.ProneCrawlNoiseRadius;
+                    baseRadius = Mathf.Lerp(minR, maxR, speedRatio) * Mathf.Max(0.5f, capabilityContext.ProneNoiseMultiplier);
+                }
+                else
+                {
+                    float t = Mathf.Clamp01(analogMagnitude);
+                    baseRadius = Mathf.Lerp(acCfg.StealthMinNoiseRadius, acCfg.StealthMaxNoiseRadius, t);
+                }
                 interval = acCfg.StealthNoiseIntervalSeconds;
             }
             else
@@ -1428,6 +1821,8 @@ namespace Explorator.Modules.LocomotionAndTraversal
                 TraversalMode = _traversalController != null ? _traversalController.ActiveTraversalMode : TraversalMode.None,
                 CoverState = _coverController != null ? _coverController.AttachmentState : CoverAttachmentState.None,
                 AttachedCoverNodeId = _coverController != null ? _coverController.AttachedNodeId : CoverNodeId.Invalid,
+                CoverFacing = _coverController != null ? _coverController.CurrentCoverFacing : CoverFacingDirection.Right,
+                CompressedCoverHeightMeters = _coverController != null ? _coverController.CurrentCompressedHeightMeters : _currentCapsuleHeight,
                 LeanDirection = _coverController != null ? _coverController.ActiveLean : LeanDirection.None,
                 AimYawDegrees = _aimYawDegrees,
                 AimPitchDegrees = _aimPitchDegrees,

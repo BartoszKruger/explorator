@@ -41,7 +41,9 @@ namespace Explorator.Modules.SituationalAwarenessUI
                 spatialService,
                 poolRegistry,
                 ManualTaggingService,
-                telemetryLookup);
+                telemetryLookup,
+                tagLosValidator,
+                authority);
         }
     }
 }

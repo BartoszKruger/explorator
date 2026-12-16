@@ -48,6 +48,8 @@ namespace Explorator.Modules.LocationalInjury
         public readonly float AccuracySpreadMultiplier;
         public readonly float ClimbSpeedMultiplier;
         public readonly float ClimbNoiseMultiplier;
+        public readonly float ProneSpeedMultiplier;
+        public readonly float ProneNoiseMultiplier;
         public readonly bool IsLimping;
         public readonly bool IsDefenselessInFirstAid;
 
@@ -61,7 +63,9 @@ namespace Explorator.Modules.LocationalInjury
             float climbSpeedMultiplier,
             float climbNoiseMultiplier,
             bool isLimping,
-            bool isDefenselessInFirstAid)
+            bool isDefenselessInFirstAid,
+            float proneSpeedMultiplier = 1f,
+            float proneNoiseMultiplier = 1f)
         {
             AllowedCapabilities = allowedCapabilities;
             MoveSpeedMultiplier = moveSpeedMultiplier;
@@ -71,6 +75,8 @@ namespace Explorator.Modules.LocationalInjury
             AccuracySpreadMultiplier = accuracySpreadMultiplier;
             ClimbSpeedMultiplier = climbSpeedMultiplier;
             ClimbNoiseMultiplier = climbNoiseMultiplier;
+            ProneSpeedMultiplier = proneSpeedMultiplier;
+            ProneNoiseMultiplier = proneNoiseMultiplier;
             IsLimping = isLimping;
             IsDefenselessInFirstAid = isDefenselessInFirstAid;
         }

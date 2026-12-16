@@ -16,6 +16,7 @@ namespace Explorator.Core.Authority
         public event Action<LocationalInjuryReplicationState> OnLocationalInjuryReplicated;
         public event Action<FirstAidReplicationState> OnFirstAidReplicated;
         public event Action<ManualTagReplicationState> OnManualTagReplicated;
+        public event Action<DirectSightBitmaskReplicationState> OnDirectSightBitmaskReplicated;
         public event Action<AIAlertReplicationState> OnAIAlertReplicated;
         public event Action<ConversationReplicationState> OnConversationReplicated;
         public event Action<CoopTakedownReplicationState> OnCoopTakedownReplicated;
@@ -25,6 +26,7 @@ namespace Explorator.Core.Authority
         public void ReplicateLocationalInjury(in LocationalInjuryReplicationState state) => OnLocationalInjuryReplicated?.Invoke(state);
         public void ReplicateFirstAid(in FirstAidReplicationState state) => OnFirstAidReplicated?.Invoke(state);
         public void ReplicateManualTag(in ManualTagReplicationState state) => OnManualTagReplicated?.Invoke(state);
+        public void ReplicateDirectSightBitmask(in DirectSightBitmaskReplicationState state) => OnDirectSightBitmaskReplicated?.Invoke(state);
         public void ReplicateAIAlert(in AIAlertReplicationState state) => OnAIAlertReplicated?.Invoke(state);
         public void ReplicateConversation(in ConversationReplicationState state) => OnConversationReplicated?.Invoke(state);
         public void ReplicateCoopTakedown(in CoopTakedownReplicationState state) => OnCoopTakedownReplicated?.Invoke(state);

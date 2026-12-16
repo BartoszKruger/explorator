@@ -94,8 +94,11 @@ namespace Explorator.Core.Enums
         Falling = 7,
         LedgeDynamicJump = 8,
         LowCoverAttached = 9,
+        CoverLowCrouch = LowCoverAttached,
         HighCoverAttached = 10,
+        CoverHighStand = HighCoverAttached,
         CoverTransitioning = 11,
+        CoverToCoverMove = CoverTransitioning,
         CoverLeaning = 12,
         WallMantle = 13,
         HighWallMantle = WallMantle,
@@ -118,7 +121,8 @@ namespace Explorator.Core.Enums
         LedgeHorizontalJump = 27,
         LedgeTopEdgeMount = 28,
         LedgeDropToLower = 29,
-        PipeToWallTopOut = 30
+        PipeToWallTopOut = 30,
+        StealthProneCrawl = 31
     }
 
     /// <summary>
@@ -147,6 +151,15 @@ namespace Explorator.Core.Enums
         None = 0,
         HighCover = 1,
         LowCover = 2
+    }
+
+    /// <summary>
+    /// Lateral body facing orientation along an attached cover surface (preserved when idle in cover).
+    /// </summary>
+    public enum CoverFacingDirection : byte
+    {
+        Right = 0,
+        Left = 1
     }
 
     public enum LeanDirection : byte
@@ -317,6 +330,17 @@ namespace Explorator.Core.Enums
     }
 
     /// <summary>
+    /// Distinguishes why an enemy marker and dynamic FOV cone are currently rendered on the topography minimap:
+    /// transient direct visual line-of-sight (untagged) vs. persistent manual target tag.
+    /// </summary>
+    public enum MinimapVisibilitySource : byte
+    {
+        None = 0,
+        DirectLineOfSight = 1,
+        PersistentManualTag = 2
+    }
+
+    /// <summary>
     /// Time-sliced update priority tier for distance-LOD AI and sensory scheduling.
     /// </summary>
     public enum UpdateLodTier : byte
@@ -353,6 +377,7 @@ namespace Explorator.Core.Enums
         IsRadioGesturing = 1 << 5,
         IsSelfBandaging = 1 << 6,
         IsCoopAssistingFirstAid = 1 << 7,
-        IsRecoveringFromUnconscious = 1 << 8
+        IsRecoveringFromUnconscious = 1 << 8,
+        IsRevivingUnconsciousAlly = 1 << 9
     }
 }

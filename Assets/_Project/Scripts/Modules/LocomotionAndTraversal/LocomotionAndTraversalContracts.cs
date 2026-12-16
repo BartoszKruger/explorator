@@ -92,6 +92,8 @@ namespace Explorator.Modules.LocomotionAndTraversal
         public readonly float MoveSpeedMultiplier;
         public readonly float ClimbSpeedMultiplier;
         public readonly float ClimbNoiseMultiplier;
+        public readonly float ProneSpeedMultiplier;
+        public readonly float ProneNoiseMultiplier;
         public readonly bool IsLimping;
         public readonly bool IsInFirstAid;
         public readonly FirstAidMode ActiveFirstAidMode;
@@ -105,7 +107,9 @@ namespace Explorator.Modules.LocomotionAndTraversal
             false,
             false,
             FirstAidMode.None,
-            0f);
+            0f,
+            1f,
+            1f);
 
         public CharacterCapabilityContext(
             MechanicalCapabilityFlags allowedCapabilities,
@@ -115,12 +119,16 @@ namespace Explorator.Modules.LocomotionAndTraversal
             bool isLimping,
             bool isInFirstAid,
             FirstAidMode activeFirstAidMode,
-            float firstAidNormalizedProgress)
+            float firstAidNormalizedProgress,
+            float proneSpeedMultiplier = 1f,
+            float proneNoiseMultiplier = 1f)
         {
             AllowedCapabilities = allowedCapabilities;
             MoveSpeedMultiplier = moveSpeedMultiplier;
             ClimbSpeedMultiplier = climbSpeedMultiplier;
             ClimbNoiseMultiplier = climbNoiseMultiplier;
+            ProneSpeedMultiplier = proneSpeedMultiplier;
+            ProneNoiseMultiplier = proneNoiseMultiplier;
             IsLimping = isLimping;
             IsInFirstAid = isInFirstAid;
             ActiveFirstAidMode = activeFirstAidMode;
@@ -325,6 +333,62 @@ namespace Explorator.Modules.LocomotionAndTraversal
     }
 
     /// <summary>
+    /// Zero-allocation overhead ceiling clearance contract verifying headroom before rising from Prone/Crouch.
+    /// </summary>
+    public interface IOverheadClearanceProbeBackend : ITraversalProbeBackend
+    {
+        bool CheckOverheadClearance(
+            Vector3 feetPosition,
+            float capsuleRadius,
+            float targetHeight,
+            float skinWidth);
+    }
+
+    /// <summary>
+    /// Zero-allocation cover height sampling probe returning the exact world-space top Y elevation
+    /// of the solid cover geometry directly in front of the operative's lateral cover position.
+    /// </summary>
+    public interface ICoverHeightProbeBackend : ITraversalProbeBackend
+    {
+        bool TrySampleCoverTopY(
+            Vector3 coverStandPosition,
+            Vector3 coverNormal,
+            float maxProbeHeight,
+            out float coverTopY);
+    }
+
+    /// <summary>
+    /// Highlighted destination cover candidate selected by the OTS camera center-screen look ray.
+    /// </summary>
+    public readonly struct CoverTransferTarget
+    {
+        public readonly CoverNodeId TargetNodeId;
+        public readonly Vector3 LandingPosition;
+        public readonly Vector3 SurfaceIndicatorPosition;
+        public readonly Vector3 CoverNormal;
+        public readonly CoverAttachmentState TargetHeightType;
+        public readonly float DistanceMeters;
+        public readonly bool IsValid;
+
+        public CoverTransferTarget(
+            CoverNodeId targetNodeId,
+            Vector3 landingPosition,
+            Vector3 surfaceIndicatorPosition,
+            Vector3 coverNormal,
+            CoverAttachmentState targetHeightType,
+            float distanceMeters)
+        {
+            TargetNodeId = targetNodeId;
+            LandingPosition = landingPosition;
+            SurfaceIndicatorPosition = surfaceIndicatorPosition;
+            CoverNormal = coverNormal;
+            TargetHeightType = targetHeightType;
+            DistanceMeters = distanceMeters;
+            IsValid = targetNodeId.IsValid;
+        }
+    }
+
+    /// <summary>
     /// Extended zero-allocation ledge obstacle probe contract for perpendicular blocking wall sweeps
     /// (ignoring the active backing wall) and swept corner-arc clearance checks.
     /// </summary>
@@ -437,16 +501,31 @@ namespace Explorator.Modules.LocomotionAndTraversal
     {
         CoverAttachmentState AttachmentState { get; }
         CoverNodeId AttachedNodeId { get; }
+        CoverFacingDirection CurrentCoverFacing { get; }
+        float CurrentLocalCoverHeightMeters { get; }
+        float CurrentCompressedHeightMeters { get; }
+        float CurrentLateralSpeed { get; }
         LeanDirection ActiveLean { get; }
         bool IsTransitioningBetweenCover { get; }
         float CoverTransitionProgress { get; }
         Vector3 CurrentCoverPosition { get; }
         Vector3 CurrentCoverNormal { get; }
+        Vector3 CurrentCoverTangent { get; }
         Vector3 CurrentLeanWorldOffset { get; }
+        bool HasCameraCoverTarget { get; }
+        CoverTransferTarget ActiveCameraCoverTarget { get; }
 
         bool TryAttachNearestCover(Vector3 actorPosition, Vector3 actorForward, float maxAttachDistance);
+        bool UpdateCameraCoverTarget(Vector3 cameraOrigin, Vector3 cameraForward3D);
+        bool TryBeginCameraDirectedCoverTransition(float moveSpeedMultiplier = 1f);
         bool TryBeginAdjacentCoverTransition(Vector3 desiredWorldDirection);
         void TickCover(float deltaTime, out Vector3 desiredActorPosition);
+        void TickCover(
+            float deltaTime,
+            Vector3 desiredPlanarMoveDirection,
+            float moveSpeedMultiplier,
+            out Vector3 desiredActorPosition,
+            out bool emittedTransitionNoise);
         void DetachCover();
         bool TrySetLean(LeanDirection direction, MechanicalCapabilityFlags allowedCapabilities);
     }

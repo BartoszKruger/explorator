@@ -6,6 +6,30 @@ using UnityEngine;
 namespace Explorator.Modules.LocomotionAndTraversal
 {
     /// <summary>
+    /// Zero-allocation context describing the currently occupied overhead horizontal pipe so the OTS camera
+    /// anchors underneath the pipe/character and never rises above the pipe underside or clips into ceilings.
+    /// </summary>
+    public readonly struct OverheadPipeCameraContext
+    {
+        public readonly bool IsOnOverheadPipe;
+        public readonly float PipeCenterY;
+        public readonly float PipeRadius;
+        public readonly Vector3 PipeAxisPoint;
+
+        public float PipeUndersideY => PipeCenterY - Mathf.Max(0.05f, PipeRadius);
+
+        public static OverheadPipeCameraContext None => default;
+
+        public OverheadPipeCameraContext(float pipeCenterY, float pipeRadius, Vector3 pipeAxisPoint)
+        {
+            IsOnOverheadPipe = true;
+            PipeCenterY = pipeCenterY;
+            PipeRadius = Mathf.Max(0.05f, pipeRadius);
+            PipeAxisPoint = pipeAxisPoint;
+        }
+    }
+
+    /// <summary>
     /// Abstraction for zero-allocation camera spring-arm sphere-casts and center-screen aim raycasts.
     /// </summary>
     public interface IOtsCameraCollisionBackend
@@ -16,16 +40,31 @@ namespace Explorator.Modules.LocomotionAndTraversal
 
     /// <summary>
     /// Zero-allocation Unity Physics backend for OTS camera spring-arm avoidance and center-screen aim raycasts.
-    /// Excludes Ignore Raycast layer (layer 2) so the player's own collider never occludes the camera or reticle.
+    /// Excludes Ignore Raycast layer (layer 2) and optionally excludes the currently occupied horizontal pipe
+    /// collider so hanging/crawling beneath a pipe never causes camera jitter or reticle self-occlusion.
     /// </summary>
     public sealed class UnityPhysicsOtsCameraCollisionBackend : IOtsCameraCollisionBackend
     {
         private readonly int _layerMask;
         private readonly RaycastHit[] _hitScratch = new RaycastHit[8];
+        private bool _hasIgnoredPipeZone;
+        private float _ignoredPipeCenterY;
+        private float _ignoredPipeExclusionHalfHeight;
 
         public UnityPhysicsOtsCameraCollisionBackend(int worldGeometryMask = Physics.DefaultRaycastLayers)
         {
             _layerMask = worldGeometryMask & ~(1 << 2);
+        }
+
+        /// <summary>
+        /// Excludes hits on the currently occupied horizontal pipe mesh during camera sweeps and aim raycasts
+        /// while preserving full solid-wall, pillar, and floor collision.
+        /// </summary>
+        public void SetOccupiedOverheadPipeExclusion(in OverheadPipeCameraContext pipeContext)
+        {
+            _hasIgnoredPipeZone = pipeContext.IsOnOverheadPipe;
+            _ignoredPipeCenterY = pipeContext.PipeCenterY;
+            _ignoredPipeExclusionHalfHeight = Mathf.Max(0.15f, pipeContext.PipeRadius + 0.14f);
         }
 
         public bool SphereCastCamera(Vector3 origin, float radius, Vector3 direction, float maxDistance, out float hitDistance)
@@ -51,12 +90,24 @@ namespace Explorator.Modules.LocomotionAndTraversal
             }
 
             float closest = maxDistance;
+            bool foundValid = false;
             for (int i = 0; i < hits; i++)
             {
+                if (IsOccupiedPipeHit(_hitScratch[i]))
+                {
+                    continue;
+                }
+
                 if (_hitScratch[i].distance < closest)
                 {
                     closest = _hitScratch[i].distance;
+                    foundValid = true;
                 }
+            }
+
+            if (!foundValid)
+            {
+                return false;
             }
 
             hitDistance = closest;
@@ -88,18 +139,54 @@ namespace Explorator.Modules.LocomotionAndTraversal
                 return false;
             }
 
-            RaycastHit closest = _hitScratch[0];
-            for (int i = 1; i < hits; i++)
+            RaycastHit closest = default;
+            float closestDist = float.MaxValue;
+            bool foundValid = false;
+            for (int i = 0; i < hits; i++)
             {
-                if (_hitScratch[i].distance < closest.distance)
+                if (IsOccupiedPipeHit(_hitScratch[i]))
                 {
-                    closest = _hitScratch[i];
+                    continue;
                 }
+
+                if (_hitScratch[i].distance < closestDist)
+                {
+                    closestDist = _hitScratch[i].distance;
+                    closest = _hitScratch[i];
+                    foundValid = true;
+                }
+            }
+
+            if (!foundValid)
+            {
+                hitPoint = origin + dirNorm * maxDistance;
+                hitNormal = -dirNorm;
+                return false;
             }
 
             hitPoint = closest.point;
             hitNormal = closest.normal;
             return true;
+        }
+
+        private bool IsOccupiedPipeHit(in RaycastHit hit)
+        {
+            if (!_hasIgnoredPipeZone)
+            {
+                return false;
+            }
+
+            // Exclude thin horizontal pipe colliders centered at the occupied pipe elevation without ignoring ceilings/walls
+            Collider col = hit.collider;
+            if (col == null)
+            {
+                return false;
+            }
+
+            Bounds b = col.bounds;
+            bool thinHorizontalTube = b.size.y <= (_ignoredPipeExclusionHalfHeight * 2.2f);
+            bool atPipeElevation = Mathf.Abs(b.center.y - _ignoredPipeCenterY) <= _ignoredPipeExclusionHalfHeight;
+            return thinHorizontalTube && atPipeElevation;
         }
     }
 
@@ -142,7 +229,11 @@ namespace Explorator.Modules.LocomotionAndTraversal
         private readonly IOtsCameraCollisionBackend _collisionBackend;
 
         private float _currentArmDistance;
+        private float _currentHeightOffset;
+        private float _overheadPipeBlend;
+        private float _lastPipeUndersideY;
         private bool _initializedDistance;
+        private bool _initializedHeightOffset;
 
         public float YawDegrees { get; private set; }
         public float PitchDegrees { get; private set; }
@@ -159,7 +250,10 @@ namespace Explorator.Modules.LocomotionAndTraversal
             }
         }
         public float CurrentArmDistance => _currentArmDistance;
+        public float OverheadPipeBlend => _overheadPipeBlend;
         public bool IsPulledInByWall { get; private set; }
+        public bool IsClampedAboveFloor { get; private set; }
+        public bool IsClampedBelowOverheadPipe { get; private set; }
 
         public OtsThirdPersonCameraRig(
             IGameBalanceConfigProvider configProvider,
@@ -204,6 +298,22 @@ namespace Explorator.Modules.LocomotionAndTraversal
             Vector3 leanWorldOffset,
             float deltaTime)
         {
+            OverheadPipeCameraContext noPipe = OverheadPipeCameraContext.None;
+            EvaluateCameraTransform(characterPosition, stance, leanWorldOffset, deltaTime, in noPipe);
+        }
+
+        /// <summary>
+        /// Evaluates the OTS camera transform with sub-pipe anchoring, smooth mount/dismount transitions,
+        /// pipe self-collision exclusion, and hard upper-elevation ceiling clamping when suspended beneath
+        /// an overhead horizontal pipe (<c>OverheadPipeHang</c> / <c>OverheadPipeCrawl</c>).
+        /// </summary>
+        public void EvaluateCameraTransform(
+            Vector3 characterPosition,
+            MovementStance stance,
+            Vector3 leanWorldOffset,
+            float deltaTime,
+            in OverheadPipeCameraContext overheadPipeContext)
+        {
             OtsCameraAndReticleConfig cfg = _configProvider.Current.OtsCameraAndReticle;
             if (!_initializedDistance)
             {
@@ -211,15 +321,65 @@ namespace Explorator.Modules.LocomotionAndTraversal
                 _initializedDistance = true;
             }
 
+            if (_collisionBackend is UnityPhysicsOtsCameraCollisionBackend unityBackend)
+            {
+                unityBackend.SetOccupiedOverheadPipeExclusion(in overheadPipeContext);
+            }
+
+            // Smooth mount / dismount blend for overhead horizontal pipes (zero snapping!)
+            float pipeTransSec = cfg.OtsPipeCameraTransitionDurationSec > 0.02f ? cfg.OtsPipeCameraTransitionDurationSec : 0.24f;
+            if (overheadPipeContext.IsOnOverheadPipe)
+            {
+                _lastPipeUndersideY = overheadPipeContext.PipeUndersideY;
+                _overheadPipeBlend = deltaTime > 0f
+                    ? Mathf.MoveTowards(_overheadPipeBlend, 1f, deltaTime / pipeTransSec)
+                    : 1f;
+            }
+            else
+            {
+                _overheadPipeBlend = deltaTime > 0f
+                    ? Mathf.MoveTowards(_overheadPipeBlend, 0f, deltaTime / pipeTransSec)
+                    : 0f;
+            }
+            float smoothPipeT = _overheadPipeBlend * _overheadPipeBlend * (3f - 2f * _overheadPipeBlend);
+
             CameraRotation = Quaternion.Euler(PitchDegrees, YawDegrees, 0f);
             Quaternion yawRot = Quaternion.Euler(0f, YawDegrees, 0f);
             Vector3 yawRight = yawRot * Vector3.right;
 
-            float height = cfg.OtsCameraHeight + (stance == MovementStance.Standing ? 0f : cfg.OtsCrouchHeightOffset);
-            Vector3 headAnchor = characterPosition + Vector3.up * height + (leanWorldOffset * cfg.OtsLeanCameraOffsetMultiplier);
+            float targetHeightOffset = stance == MovementStance.Prone
+                ? cfg.OtsProneCameraHeightOffset
+                : (stance == MovementStance.Crouching ? cfg.OtsCrouchHeightOffset : 0f);
 
-            // Offset cleanly to right shoulder, checking shoulder sweep so right-shoulder offset doesn't clip a right wall
-            Vector3 shoulderOffset = yawRight * cfg.OtsCameraOffsetX;
+            if (!_initializedHeightOffset || deltaTime <= 0f)
+            {
+                _currentHeightOffset = targetHeightOffset;
+                _initializedHeightOffset = true;
+            }
+            else
+            {
+                float transSec = Mathf.Max(0.05f, _configProvider.Current.LocomotionAndTraversal.ProneStanceTransitionDurationSec);
+                float heightLerpSpeed = Mathf.Max(2f, Mathf.Abs(cfg.OtsProneCameraHeightOffset) / transSec);
+                _currentHeightOffset = Mathf.MoveTowards(_currentHeightOffset, targetHeightOffset, heightLerpSpeed * deltaTime);
+            }
+
+            float minFloorClearance = cfg.OtsProneMinFloorClearance > 0.05f ? cfg.OtsProneMinFloorClearance : 0.28f;
+            float standardHeadY = characterPosition.y + Mathf.Max(minFloorClearance, cfg.OtsCameraHeight + _currentHeightOffset);
+
+            // Sub-pipe pivot anchoring: anchor cleanly underneath the pipe underside and below the suspended body
+            float pipePivotDrop = cfg.OtsOverheadPipePivotDropOffset > 0.05f ? cfg.OtsOverheadPipePivotDropOffset : 0.82f;
+            float subPipePivotY = _lastPipeUndersideY - pipePivotDrop;
+            float blendedAnchorY = smoothPipeT > 0.0001f
+                ? Mathf.Lerp(standardHeadY, subPipePivotY, smoothPipeT)
+                : standardHeadY;
+
+            Vector3 headAnchor = new Vector3(characterPosition.x, blendedAnchorY, characterPosition.z)
+                + (leanWorldOffset * cfg.OtsLeanCameraOffsetMultiplier);
+
+            // Subtle horizontal offset keeps suspended character rig clear of center-screen reticle
+            float pipeSideOffset = cfg.OtsOverheadPipeSideOffset > 0.01f ? cfg.OtsOverheadPipeSideOffset : 0.55f;
+            float activeOffsetX = Mathf.Lerp(cfg.OtsCameraOffsetX, pipeSideOffset, smoothPipeT);
+            Vector3 shoulderOffset = yawRight * activeOffsetX;
             Vector3 pivot = headAnchor + shoulderOffset;
             if (_collisionBackend != null && shoulderOffset.sqrMagnitude > 0.0001f)
             {
@@ -239,7 +399,9 @@ namespace Explorator.Modules.LocomotionAndTraversal
             ShoulderPivotPosition = pivot;
 
             Vector3 backDir = -(CameraRotation * Vector3.forward);
-            float targetDistance = cfg.OtsCameraDistance;
+            float pipeArmDist = cfg.OtsOverheadPipeCameraDistance > 0.5f ? cfg.OtsOverheadPipeCameraDistance : 2.35f;
+            float desiredMaxDistance = Mathf.Lerp(cfg.OtsCameraDistance, pipeArmDist, smoothPipeT);
+            float targetDistance = desiredMaxDistance;
             IsPulledInByWall = false;
 
             if (_collisionBackend != null)
@@ -248,14 +410,14 @@ namespace Explorator.Modules.LocomotionAndTraversal
                     pivot,
                     cfg.OtsCameraCollisionRadius,
                     backDir,
-                    cfg.OtsCameraDistance,
+                    desiredMaxDistance,
                     out float hitDist))
                 {
                     targetDistance = Mathf.Clamp(
                         hitDist - cfg.OtsCameraCollisionPadding,
                         cfg.OtsCameraMinDistance,
-                        cfg.OtsCameraDistance);
-                    IsPulledInByWall = targetDistance < (cfg.OtsCameraDistance - 0.02f);
+                        desiredMaxDistance);
+                    IsPulledInByWall = targetDistance < (desiredMaxDistance - 0.02f);
                 }
             }
 
@@ -273,7 +435,43 @@ namespace Explorator.Modules.LocomotionAndTraversal
                 _currentArmDistance = targetDistance;
             }
 
-            CameraPosition = pivot + backDir * _currentArmDistance;
+            Vector3 desiredCamPos = pivot + backDir * _currentArmDistance;
+
+            // Hard upper-elevation clamp while on overhead horizontal pipe:
+            // camera MUST stay strictly <= pipeUndersideY - otsOverheadPipeMaxCeilingMargin at ALL pitch angles!
+            IsClampedBelowOverheadPipe = false;
+            if (overheadPipeContext.IsOnOverheadPipe)
+            {
+                float maxCeilingMargin = cfg.OtsOverheadPipeMaxCeilingMargin > 0.05f ? cfg.OtsOverheadPipeMaxCeilingMargin : 0.32f;
+                float maxAllowedY = overheadPipeContext.PipeUndersideY - maxCeilingMargin;
+                if (desiredCamPos.y > maxAllowedY)
+                {
+                    desiredCamPos.y = maxAllowedY;
+                    IsClampedBelowOverheadPipe = true;
+                }
+            }
+
+            // Floor-safety clamp: prevent clipping below actual floor geometry (do NOT push camera up to elevated pipe characterPosition.y!)
+            float floorMinY = overheadPipeContext.IsOnOverheadPipe ? float.MinValue : (characterPosition.y + minFloorClearance);
+            if (_collisionBackend != null)
+            {
+                Vector3 floorProbeStart = new Vector3(desiredCamPos.x, Mathf.Max(pivot.y, desiredCamPos.y) + 0.35f, desiredCamPos.z);
+                float probeDist = overheadPipeContext.IsOnOverheadPipe ? 6.0f : 2.0f;
+                if (_collisionBackend.RaycastAim(floorProbeStart, Vector3.down, probeDist, out Vector3 floorHitPt, out Vector3 floorHitN)
+                    && floorHitN.y >= 0.65f)
+                {
+                    floorMinY = Mathf.Max(floorMinY, floorHitPt.y + minFloorClearance);
+                }
+            }
+
+            IsClampedAboveFloor = false;
+            if (floorMinY > float.MinValue * 0.5f && desiredCamPos.y < floorMinY)
+            {
+                desiredCamPos.y = floorMinY;
+                IsClampedAboveFloor = true;
+            }
+
+            CameraPosition = desiredCamPos;
         }
 
         /// <summary>
